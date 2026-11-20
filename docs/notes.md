@@ -611,3 +611,48 @@ touches a ball (`--contacts`, CPU replay of 32 episodes). Repeats of the random 
 - Open: real-hand check of the thumb (the 52 mm thumb posture avoids the region where the real j1 stopped, but the
   cause of that stop is unknown); off-nominal robustness of the 52 mm policies (random tilt drop ~0.5); a dense
   thumb term if 40 mm balls must stay.
+
+## ADEPT-style reposing pretraining, hand only (2026-11-20; `repose_env.py`, `ppo.py`, `hpc/`)
+Goal: a first intuition whether ADEPT (arXiv 2608.19182: RL pretraining on generic object reposing, then BC +
+critic warm-up + conservative PPO post-training per task) works on the HX5. User constraints: hand only first (arm
+later), motor current instead of fingertip tactile, cameras = scene D435 + wrist ELP, frugal Sol use, simplest
+downstream first: a 50 mm wooden cube and a 50×50×135 mm red cuboid (rotation about the palm normal, next phase).
+Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT post-training, same budget.
+
+### Env (`repose_env.py`, MuJoCo Warp)
+- Palm up (no tilt), flat hand at reset. Object per world: box 50% (half extents 20–32 mm × 0.75–1.25 per axis,
+  35%: one axis × 1.6–2.8, ≤ 70 mm), cylinder 30% (r 18–32 mm, half length 18–65 mm), sphere 20% (r 20–32 mm);
+  density 300–700 kg/m³. Dropped from 9 mm above the palm in a random orientation.
+- Goal: random rotation of the start orientation (angle ≤ ADR max), resting height of that orientation + 0–10 mm,
+  ±10 mm in the palm plane.
+- Reward (ADEPT form): exp(−10·d_h) + 5·exp(−α·e_kp)·gate + 0.01·gate − 0.001·|a|². d_h = largest fingertip-to-
+  surface distance, e_kp = mean distance of 8 keypoints (±40 mm cube in the object frame) to the goal, gate = thumb
+  and any other finger each push > 1 N (MuJoCo contact sensors, net force per finger subtree).
+- Episode 10 s (200 steps at 20 Hz); drop (center > 12 cm from the palm point or below the palm surface) ends it.
+  Success = final e_kp < tol and not dropped.
+- ADR level 0–50: gravity 0 → g (L 0–20), max goal angle 0.4 → π rad (L 0–30), α 15 → 30, tol 40 → 20 mm, physics
+  DR width 0 → 1 (L 25–50): friction ×[0.6,1.2], kp ×[0.7,1.3], damping / armature ×[0.5,2], frictionloss ≤ 0.01,
+  joint zero offset ±0.05 rad, current scale ×[0.8,1.2], action delay 1 / 2 steps (p 0.4 / 0.2), object kicks.
+- Actor obs (184): noisy q (+ zero offset), q̇, targets, actuator force / 0.387 Nm (current proxy), last action,
+  fingertips, noisy object pose and keypoints, goal, goal − object keypoints, shape one-hot, size, gravity scale.
+  Critic (204): the clean version + object velocity + per-finger / palm contact force + DR summary + ADR level + time.
+- Action: target deltas 0.15 rad per step, `ramp` + `windup 0.3` (Baoding v6 route A, the real `hand_node` path).
+- Warp gotchas: per-world size needs `geom_size` + `geom_aabb` + `geom_rbound` (a stale aabb lets large objects sink
+  ~1 cm); the two inactive geoms shrink to 0.1 mm inside the active one; an explicit inertial in MjSpec needs
+  `ipos = 0` (default put the COM at the body position: the object tipped off the palm); `naccdmax` = 24 per world
+  (default = naconmax runs the 16 GB GPU out of memory at 2048 worlds).
+
+### PPO (`ppo.py`)
+- Own loop (brax `ppo.train` has no ADR feedback and no separate actor / critic LR or frozen actor, both needed for
+  post-training). Separate actor / critic MLPs (512, 256, 128, ELU), state-independent log-std, running obs
+  normalization (clip 5), 32-step rollouts, 5 epochs × 8 minibatches, γ 0.99, λ 0.95, clip 0.2, entropy 1e-3,
+  reward × 0.1; truncated steps masked out of GAE. ADR +1 when one iteration's success rate of finished episodes
+  > 0.4 (at least 3 iterations apart).
+- Smoke (laptop 4090, 2048 envs, 40M steps, ~7 min, ~95k steps/s incl. updates): KL-adaptive actor LR (target 0.01)
+  kept the LR at 1e-6–6e-5 → ADR 6; fixed 3e-4 → ADR 8. Decision: fixed LR (`--ppo kl_target=0`).
+- 40M fixed-LR policy at L = 8 (512 episodes): success 0.33 (sphere 0.60, box 0.29, cylinder 0.19), drop 0.23;
+  contact fraction thumb 0.69, pinky 0.70, middle 0.35, ring 0.22, index 0.12, palm 0.43. The ADR keeps the
+  success rate near its 0.4 threshold, so progress shows in the level, not in the success rate.
+
+### Sol run
+- `repose_pre` (job 2128123): 2B steps, 4096 envs, fixed LR, one A100, 10 h limit. Result: pending.

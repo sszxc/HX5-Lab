@@ -51,6 +51,29 @@ Shared arguments: `--steps` env steps, `--envs` parallel envs, `--evals` evals d
 | v2: speed command + MuJoCo Warp | `baoding_noisy_train --periods 2 16 --warp` (teacher, 80M steps ≈ 17 min, `--out` default `out/rl/baoding_cmd/teacher`); add `--vision --envs 512 --w_over 1` for vision PPO (`XLA_PYTHON_CLIENT_MEM_FRACTION=0.7`; without `--w_over` it learned to over-spin); `baoding_dagger --periods 2 16 --warp --teacher out/rl/baoding_cmd/teacher/best_params.pkl` | `--periods LO HI`: per-episode period (s/rev), log-uniform, ω/π appended to every obs. `--warp`: MJX-Warp physics + mesh/light rendering (needs `mujoco-warp==3.7.0`, `warp-lang==1.12.0`). Don't start a second GPU job next to a near-full one: a failed Warp allocation shows up as `CUDA_ERROR_ILLEGAL_ADDRESS` |
 | v4: real-hand setup | `python -m robotics.policies.rl.baoding_real --bg` (background library → `out/rl/baoding_real/bg.npy`), `--viz` (→ `docs/results/baoding_real_vis.html`), `--check STUDENT.pkl` (ball-position head on the real labelled frames); `baoding_dagger --cam wrist --dr --vis_dr --bg out/rl/baoding_real/bg.npy --stack 3 --enc ssm --envs 128`; `baoding_noisy_train --dr --restore NON_DR.pkl` pads the critic input | Needs ros2_ur `out/calib` (`--calib`). `--stack` frames per image obs (eval needs the same `--stack`, and `--bg` with `--vis_dr`). One Warp env per process. Full chain: `out/rl/baoding_real/pipeline.sh` |
 
+### ADEPT-style reposing (compact PPO + ADR, MuJoCo Warp)
+
+`ppo.py` is a self-contained PPO (no brax trainer): separate actor / critic MLPs, running obs normalization, an ADR
+level in the env's `info['adr']` (+1 when the success rate of finished episodes in one iteration exceeds 0.4).
+Checkpoints: `<out>/latest.pkl` and `<out>/step_<M>M.pkl` (params, obs stats, ADR level, step); `history.jsonl` has
+one line of metrics per iteration. `--restore` continues from a checkpoint (its step count and ADR level).
+
+| Command | Defaults | Notes |
+|---|---|---|
+| `python -m robotics.policies.rl.repose_train` | `--steps 1000000000 --envs 4096 --out out/rl/repose/pre` | `--ppo key=value ...` overrides `ppo.Config` (e.g. `kl_target=0` fixed actor LR, `save_every=200`). Local 16 GB GPU: `--envs 2048` with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.35` (~95k steps/s) |
+| `MUJOCO_GL=egl python -m robotics.policies.rl.repose_eval CKPT` | `--n 512`, ADR level of the checkpoint (`--adr`) | First episode of each world: success / drop / final keypoint error by shape, finger contact fractions → `<ckpt>_adr<L>_eval.json`; `--video` → `<ckpt>_adr<L>.mp4` (6 worlds, goal = green ghost) |
+
+### Sol (ASU HPC)
+
+`hpc/`: `sync.sh` (laptop → `/scratch/xzhan742/hx5lab/repo`, code + assets), `setup.sbatch` (one-time env
+`envs/jaxwarp`, same pins as the local base env), `train.sbatch` (one A100, runs `python -m <module> [args]`,
+outputs under `/scratch/xzhan742/hx5lab/out`, logs in `logs/<job name>-<id>.out`). Example:
+
+```
+hpc/sync.sh
+ssh xzhan742@sol.asu.edu 'cd /scratch/xzhan742/hx5lab/repo/hpc && sbatch -J repose_pre -t 10:00:00 train.sbatch robotics.policies.rl.repose_train --steps 2000000000 --ppo kl_target=0 save_every=200'
+```
+
 ### CPU eval (video)
 
 ```

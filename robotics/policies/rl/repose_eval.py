@@ -1,0 +1,110 @@
+"""Evaluate a reposing checkpoint (deterministic actions) at a fixed ADR level: first episode of each world
+-> success / drop / final keypoint error by shape, finger contact fractions; optional video of a few worlds
+(CPU MuJoCo render of the recorded states, goal pose as a green ghost).
+Example: MUJOCO_GL=egl python -m robotics.policies.rl.repose_eval out/rl/repose/pre/latest.pkl --video"""
+import argparse
+import json
+import os
+
+import cv2
+import jax
+import mujoco
+import numpy as np
+
+from robotics.policies.rl import ppo, repose_env as R
+
+SHAPES = ("box", "cyl", "sph")
+
+
+def run(ck, adr, n, seed=0, record=0):
+    env = R.ReposeEnv(n)
+    cfg = ck["cfg"]
+    reset, step = jax.jit(jax.vmap(env.reset, in_axes=(0, None))), jax.jit(jax.vmap(env.step))
+    pol = jax.jit(lambda o: ppo.policy_mean(ck["params"], ck["norm"], o, cfg["obs_clip"]))
+    s = reset(jax.random.split(jax.random.PRNGKey(seed), n), float(adr))
+    first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q")}
+    done = np.zeros(n, bool)
+    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len")}
+    contact = np.zeros((n, 6))
+    frames = []
+    for t in range(R.EP_LEN):
+        s = step(s, pol(s.obs))
+        m = jax.tree.map(np.array, s.metrics)
+        f = np.linalg.norm(np.array(s.pipeline_state.sensordata).reshape(n, 6, 3), axis=-1) > R.GATE_N
+        live = ~done
+        contact[live] += f[live]
+        out["len"][live] += 1
+        end = (m["ep_end"] > 0) & live
+        if record:  # an ended world's post-step state is already the next episode's reset
+            frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy()))
+        for k, src in (("success", "success"), ("dropped", "dropped"), ("e_kp", "e_kp")):
+            out[k][end] = m[src][end]
+        done |= end
+    res = {"adr": adr, "n": n, "success": out["success"].mean(), "drop": out["dropped"].mean(),
+           "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean()}
+    for i, name in enumerate(SHAPES):
+        sel = first["shape"] == i
+        res[f"success_{name}"] = out["success"][sel].mean() if sel.any() else float("nan")
+    for i, name in enumerate(("thumb", "index", "middle", "ring", "pinky", "palm")):
+        res[f"contact_{name}"] = (contact[:, i] / np.maximum(out["len"], 1)).mean()
+    return res, first, frames, env
+
+
+def render(env, first, frames, path, k, size=(320, 240)):
+    """Tile k worlds' first episodes into one mp4 (one frame per control step, 20 fps)."""
+    m = R.build_model()[0]  # own copy (geom sizes are edited per world); goal ghost drawn as an extra mjvGeom
+    d = mujoco.MjData(m)
+    r = mujoco.Renderer(m, size[1], size[0])
+    opt = mujoco.MjvOption()
+    opt.geomgroup[:] = [1, 1, 1, 1, 0, 0]
+    cam = mujoco.MjvCamera()
+    cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [0.06, 0, 0.34], 0.34, 60, -35
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 20, (size[0] * min(k, 3), size[1] * ((k + 2) // 3)))
+    last = [None] * k
+    for qpos, live in frames:
+        tiles = []
+        for w in range(k):
+            if live[w] or last[w] is None:
+                shape, sz = int(first["shape"][w]), first["size"][w]
+                for i, g in enumerate(("obj_box", "obj_cyl", "obj_sph")):
+                    gid = m.geom(g).id
+                    m.geom_size[gid] = [sz, [sz[0], sz[2], 0], [sz[0], 0, 0]][i] if i == shape else 1e-4
+                    m.geom_rgba[gid] = [0.85, 0.65, 0.4, 1] if i == shape else [0, 0, 0, 0]
+                d.qpos[:] = qpos[w]
+                mujoco.mj_forward(m, d)
+                r.update_scene(d, cam, opt)
+                gid = m.geom(("obj_box", "obj_cyl", "obj_sph")[shape]).id
+                if r.scene.ngeom < r.scene.maxgeom:  # goal ghost
+                    mat = np.zeros(9)
+                    mujoco.mju_quat2Mat(mat, first["goal_q"][w])
+                    mujoco.mjv_initGeom(r.scene.geoms[r.scene.ngeom], int(m.geom_type[gid]), m.geom_size[gid],
+                                        first["goal_p"][w], mat, np.array([0.2, 0.9, 0.3, 0.35], np.float32))
+                    r.scene.ngeom += 1
+                img = r.render().copy()
+                cv2.putText(img, f"{SHAPES[shape]} {np.round(1000 * sz).astype(int)}", (5, 18), 0, 0.5,
+                            (255, 255, 255), 1)
+                last[w] = img
+            tiles.append(last[w])
+        tiles += [np.zeros_like(tiles[0])] * (-len(tiles) % 3)
+        rows = [np.concatenate(tiles[i:i + 3], 1) for i in range(0, len(tiles), 3)]
+        vw.write(np.concatenate(rows, 0)[..., ::-1])
+    vw.release()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("ckpt")
+    p.add_argument("--adr", type=float, help="ADR level (default: the checkpoint's)")
+    p.add_argument("--n", type=int, default=512, help="worlds = evaluated episodes")
+    p.add_argument("--video", action="store_true", help="mp4 of 6 worlds next to the checkpoint")
+    p.add_argument("--seed", type=int, default=0)
+    a = p.parse_args()
+    ck = ppo.load(a.ckpt)
+    adr = ck["adr"] if a.adr is None else a.adr
+    res, first, frames, env = run(ck, adr, a.n, a.seed, record=6 if a.video else 0)
+    print(json.dumps({k: round(float(v), 3) for k, v in res.items()}))
+    stem = os.path.splitext(a.ckpt)[0] + f"_adr{adr:g}"
+    json.dump({k: float(v) for k, v in res.items()}, open(stem + "_eval.json", "w"), indent=1)
+    if a.video:
+        render(env, first, frames, stem + ".mp4", 6)
+        print("video", stem + ".mp4")

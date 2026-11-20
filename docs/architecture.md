@@ -9,12 +9,14 @@ HX5-Lab/
 │   ├── paths.py                    repo/asset/output paths, UR5 IP (env-var overrides)
 │   ├── sim/                        MuJoCo scene composition, Sim runner, hand postures, viewer
 │   ├── policies/scripted/          one script per hand task
-│   ├── policies/rl/                MJX envs, brax PPO train/eval, Baoding vision DAgger + real-hand server
+│   ├── policies/rl/                MJX envs, brax PPO train/eval, Baoding vision DAgger + real-hand server;
+│   │                                 repose_* + ppo.py: ADEPT-style reposing pretraining (own PPO + ADR)
 │   ├── teleop/                     Leap -> hand retargeting, record/replay
 │   └── hardware/                   ur5/ ur_rtde examples; hx5/ real-hand UDP bridge (runs in the robotis_hand container) + sweep; realsense/ viewer
 ├── assets/mujoco/                  hand/arm/object MJCF (UR5e generic; lab/ = calibrated UR5 + mount + workcell from ros2_ur)
 ├── assets/teleop/                  Leap range-of-motion recordings (float32 npz, see teleop/leap_source.py)
 ├── ros2_ws/src/hx5_lab_scene/      UR5 Gazebo + MoveIt (see ros2_ws/CHEATSHEET.md)
+├── hpc/                            ASU Sol: sync, env setup and one-GPU training sbatch scripts
 ├── tests/
 └── docs/                           usage (commands), notes (task results, decisions), results (HTML reports)
 ```
