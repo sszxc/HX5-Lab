@@ -122,8 +122,8 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
     pa = {"actor": params["actor"], "log_std": params["log_std"]}
     opt_a, opt_c = actor_opt.init(pa), critic_opt.init(params["critic"])
 
-    vreset, vstep = jax.vmap(env.reset), jax.vmap(env.step)
-    env_state = jax.jit(vreset)(jax.random.split(ke, N))
+    vreset, vstep = jax.vmap(env.reset, in_axes=(0, None)), jax.vmap(env.step)
+    env_state = jax.jit(vreset)(jax.random.split(ke, N), float(adr))  # first episodes at the (restored) level
 
     def set_adr(st, level):
         return st.replace(info={**st.info, "adr": jnp.full(N, level, jnp.float32)})
