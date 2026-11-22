@@ -624,8 +624,7 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   35%: one axis × 1.6–2.8, ≤ 70 mm), cylinder 30% (r 18–32 mm, half length 18–65 mm), sphere 20% (r 20–32 mm);
   density 300–700 kg/m³. Dropped from 9 mm above the palm in a random orientation.
 - Goal: random rotation of the start orientation (angle 0.8 rad to ADR max, see `min_ang` below), resting height of
-  that orientation + 0–10 mm,
-  ±10 mm in the palm plane.
+  that orientation + 0–10 mm, ±10 mm in the palm plane.
 - Reward (ADEPT form): exp(−10·d_h) + 5·exp(−α·e_kp)·gate + 0.01·gate − 0.001·|a|². d_h = largest fingertip-to-
   surface distance, e_kp = mean distance of 8 keypoints (±40 mm cube in the object frame) to the goal, gate = thumb
   and any other finger each push > 1 N (MuJoCo contact sensors, net force per finger subtree).
@@ -677,3 +676,14 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   R0 + min_ang success 0.07 → 0.37 over 60M (still rising, L 0) and turns the object (L 0: 0.90 → 0.72,
   1.10 → 0.87 rad; reach 0.51, drop 0.12, thumb 0.86); R2 + min_ang collapses (no contact, success 0.01).
   Chosen default: ADEPT gate + min_ang 0.8.
+- Local check of R0 + min_ang (60M, L 0, 512 episodes): success 0.39 (sphere 0.76, cylinder 0.34, box 0.27), drop
+  0.11; contact thumb 0.86, pinky 0.76, middle 0.44, index 0.09.
+- Contact-gate discovery from scratch is fragile with min_ang 0.8: gate found in 1/4 runs (local 2048 envs seed 0 =
+  r0m; seeds 1, 2 and Sol 4096 envs seed 0 stay at gate 0, reward ≈ 0.65 from the reach term only, 15M+ steps).
+  With min_ang 0 every run finds it (seeds 0, 1, 2; gate 0.6–0.8 by 13M): near-start goals pay the gated goal term for
+  simply holding the object.
+- Two-stage (seed 1: min_ang 0 for 15M, then 0.8 to 60M): no collapse, success at L 1 rises 0.08 → 0.19 (still
+  rising) but slower than r0m (0.37 at 60M); fair test L 2: 0.90 → 0.96 rad vs r0m 0.90 → 0.83 (the hold habit is
+  unlearned slowly). Robust but slower; a shorter stage 1 is untested.
+- Long run: Sol job 2223407 (`out/rl/repose/pre3`, 1 A100, 4096 envs, 2B steps, 7 h limit) restored from r0m 60M
+  (`out/rl/repose/init/r0m_60M.pkl` on Sol). First Sol attempt from scratch (job 2222914) cancelled at 17M (gate 0).

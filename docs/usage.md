@@ -61,7 +61,7 @@ one line of metrics per iteration. `--restore` continues from a checkpoint (its 
 
 | Command | Defaults | Notes |
 |---|---|---|
-| `python -m robotics.policies.rl.repose_train` | `--steps 1000000000 --envs 4096 --out out/rl/repose/pre` | `--ppo key=value ...` overrides `ppo.Config` (e.g. `save_every=200`; actor LR fixed unless `kl_target>0`). Reward variants: `--gate_goal 0`, `--consecutive 1`, `--min_ang 0` (defaults = the chosen ADEPT gate + goals ≥ 0.8 rad). Local 16 GB GPU: `--envs 2048` with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.35` (~95k steps/s) |
+| `python -m robotics.policies.rl.repose_train` | `--steps 1000000000 --envs 4096 --out out/rl/repose/pre` | `--ppo key=value ...` overrides `ppo.Config` (e.g. `save_every=200`; actor LR fixed unless `kl_target>0`). Reward variants: `--gate_goal 0`, `--consecutive 1`, `--min_ang 0` (defaults = the chosen ADEPT gate + goals ≥ 0.8 rad). From scratch the 0.8 default often never finds finger contact; robust start: `--min_ang 0 --steps 15000000`, then `--restore <out>/latest.pkl` with the default. Local 16 GB GPU: `--envs 2048` with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.35` (~95k steps/s) |
 | `MUJOCO_GL=egl python -m robotics.policies.rl.repose_eval CKPT` | `--n 512`, ADR level of the checkpoint (`--adr`) | First episode of each world: success / drop / final keypoint error by shape, finger contact fractions → `<ckpt>_adr<L>_eval.json`; `--video` → `<ckpt>_adr<L>.mp4` (6 worlds, goal = green ghost) |
 
 ### Sol (ASU HPC)
