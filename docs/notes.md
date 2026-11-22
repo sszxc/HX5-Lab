@@ -704,3 +704,10 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   0.33–0.38) and KL rose 0.09 → 0.15. Fair test flat: L 20 succ 0.43 (1056M) → 0.43 / 0.43 / 0.42 / 0.41 (1.24B /
   1.63B / 2.42B / 3.2B); L 25 0.40 → 0.37. The plateau began at ~1B. Per shape (1056M, L 20): sphere 0.87, cylinder
   0.34, box 0.26; contact thumb 0.69, pinky 0.57, middle 0.39, palm 0.32, index 0.16.
+- Lower LR does not lift the plateau: local 100M from 3.2B with actor / critic LR 5e-5 / 1e-4 (2048 envs): train
+  success 0.31–0.37 at L 25, fair test 0.36 → 0.38 (noise); std kept shrinking 0.25 → 0.18.
+- Pretraining result (stop here, 2026-11-22): `out/rl/repose/pre4/step_03200M.pkl` (same skill as 1056M, less
+  saturated: mean clipped on 56% vs 84% of joint-steps, median |μ| 1.17 vs 3.9). Eval (512 episodes, goals ≥ 0.8 rad):
+  L 10 succ 0.41 (box 0.29, cyl 0.24, sphere 0.94), L 20 0.37 (0.25 / 0.22 / 0.87), L 25 0.32 (0.18 / 0.18 / 0.83),
+  drop 0.21–0.24; video `step_03200M_adr25.mp4`. Not trained with physics DR (ADR never passed 25).
+  Open: why boxes / cylinders stay at ~0.2–0.3 (grasp style: wrap against the palm, index / ring rarely used).
