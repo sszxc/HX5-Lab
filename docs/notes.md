@@ -699,3 +699,8 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   stats / optimizer state if an update is non-finite (logged SKIPPED); entropy 0, log_std ≤ 0 (also clamped on
   restore), rl_games bounds loss 1e-4·Σ relu(|μ| − 1.1)². Smoke from 1056M (2048 envs): KL 0.35 → 0.19, success held
   0.38–0.44, ADR 25.
+- pre4 (Sol job 2240928, `out/rl/repose/pre4`, restored from pre3 step_01056M with the fixes, 1.06B → 3.2B in 5 h 43 min,
+  ~105k steps/s): stable (0 skipped updates), std 0.86 → 0.27, but ADR stuck at 25 for all 2.1B steps (train success
+  0.33–0.38) and KL rose 0.09 → 0.15. Fair test flat: L 20 succ 0.43 (1056M) → 0.43 / 0.43 / 0.42 / 0.41 (1.24B /
+  1.63B / 2.42B / 3.2B); L 25 0.40 → 0.37. The plateau began at ~1B. Per shape (1056M, L 20): sphere 0.87, cylinder
+  0.34, box 0.26; contact thumb 0.69, pinky 0.57, middle 0.39, palm 0.32, index 0.16.
