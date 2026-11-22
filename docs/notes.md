@@ -687,3 +687,15 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   unlearned slowly). Robust but slower; a shorter stage 1 is untested.
 - Long run: Sol job 2223407 (`out/rl/repose/pre3`, 1 A100, 4096 envs, 2B steps, 7 h limit) restored from r0m 60M
   (`out/rl/repose/init/r0m_60M.pkl` on Sol). First Sol attempt from scratch (job 2222914) cancelled at 17M (gate 0).
+- pre3 result (Sol, restored from r0m): ADR 11 at 320M, 17 at 583M, 20 at 845M, 24 at 1.07B; then NaN at it 7763
+  (1.077B) for the rest of the 2B / 5 h 14 min (wasted ~0.9B). Fair test (deterministic, goals ≥ 0.8 rad), L 20:
+  succ 0.05 (60M) → 0.27 (322M) → 0.35 (584M) → 0.40 (846M) → 0.44 (1056M), drop 0.21; 1.6–3.2 rad goals
+  1.91 → 0.80 rad, 1.0–1.6: 1.30 → 0.62, 0.5–1.0: 0.90 → 0.49 (L 23: succ 0.40). Real goal-directed reorientation.
+- NaN cause: the divergence check used isnan only, so an inf qpos/qvel was not reset and nan_to_num fed 3.4e38 into
+  the obs → normalizer mean/var NaN (40/41 dims in step_01082M). Likely trigger: std grew 0.49 → 3.55 (per joint up
+  to 17.6) because actions are clipped to ±1 and the 1e-3 entropy bonus is free once saturated; means saturated too
+  (|μ| median 1.3–8.5, clipped on 60–95% of steps = bang-bang targets).
+- Fixes: diverged = non-finite qpos or |qvel| ≥ 1e3 (also resets qacc_warmstart); PPO keeps the previous params / obs
+  stats / optimizer state if an update is non-finite (logged SKIPPED); entropy 0, log_std ≤ 0 (also clamped on
+  restore), rl_games bounds loss 1e-4·Σ relu(|μ| − 1.1)². Smoke from 1056M (2048 envs): KL 0.35 → 0.19, success held
+  0.38–0.44, ADR 25.

@@ -28,11 +28,13 @@ class Config:
     actor_lr: float = 3e-4
     critic_lr: float = 3e-4
     kl_target: float = 0.0         # > 0: adaptive actor LR (rl_games rule); smoke: 0.01 kept the LR at 1e-6-6e-5
-    entropy: float = 1e-3
+    entropy: float = 0.0
     max_grad_norm: float = 1.0
     reward_scale: float = 0.1
     hidden: tuple = (512, 256, 128)
     log_std_init: float = -0.5
+    log_std_max: float = 0.0  # actions are clipped to [-1, 1]: a larger std only saturates
+    bounds: float = 1e-4  # rl_games bounds loss: pulls the mean back inside +-1.1 (clipped dims drift freely)
     obs_clip: float = 5.0
     adr_threshold: float = 0.4
     adr_max: int = 50
@@ -117,6 +119,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
     if restore is not None:
         ck = load(restore)
         params, stats, adr, step0 = ck["params"], ck["norm"], ck["adr"], ck["step"]
+        params["log_std"] = jnp.minimum(params["log_std"], cfg.log_std_max)
     actor_opt = optax.chain(optax.clip_by_global_norm(cfg.max_grad_norm),
                             optax.inject_hyperparams(optax.adam)(learning_rate=cfg.actor_lr))
     critic_opt = optax.chain(optax.clip_by_global_norm(cfg.max_grad_norm), optax.adam(cfg.critic_lr))
@@ -163,7 +166,8 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         so, sn = jnp.exp(b["log_std_old"]), jnp.exp(pa["log_std"])
         kl = (jnp.log(sn / so) + (so ** 2 + (b["mu"] - mu) ** 2) / (2 * sn ** 2) - 0.5).sum(-1).mean()
         v = mlp(pc, normalize(stats["privileged_state"], b["obs"]["privileged_state"], cfg.obs_clip))[:, 0]
-        return pg - cfg.entropy * ent, 0.5 * ((v - b["ret"]) ** 2).mean(), kl
+        bl = (jax.nn.relu(jnp.abs(mu) - 1.1) ** 2).sum(-1).mean()
+        return pg - cfg.entropy * ent + cfg.bounds * bl, 0.5 * ((v - b["ret"]) ** 2).mean(), kl
 
     @jax.jit
     def iteration(params, opt_a, opt_c, stats, st, key, lr):
@@ -175,7 +179,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         flat = lambda x: x.reshape((T * N,) + x.shape[2:])
         data = {"obs": jax.tree.map(flat, tr["obs"]), "a": flat(tr["a"]), "mu": flat(tr["mu"]),
                 "logp": flat(tr["logp"]), "adv": flat(adv), "ret": flat(ret)}
-        log_std_old = params["log_std"]
+        log_std_old, opt_a0, opt_c0 = params["log_std"], opt_a, opt_c
         pa, pc = {"actor": params["actor"], "log_std": params["log_std"]}, params["critic"]
 
         def epoch(carry, k):
@@ -191,6 +195,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
                 ua, oa = actor_opt.update(ga, oa, pa)
                 uc, oc = critic_opt.update(gc, oc, pc)
                 pa, pc = optax.apply_updates(pa, ua), optax.apply_updates(pc, uc)
+                pa = pa | {"log_std": jnp.minimum(pa["log_std"], cfg.log_std_max)}
                 if cfg.kl_target > 0:
                     lr = jnp.where(kl > 2 * cfg.kl_target, jnp.maximum(lr / 1.5, 1e-6),
                                    jnp.where(kl < cfg.kl_target / 2, jnp.minimum(lr * 1.5, 1e-2), lr))
@@ -198,8 +203,10 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
             return jax.lax.scan(mb, (pa, pc, oa, oc, lr), perm)
         (pa, pc, opt_a, opt_c, lr), (la, lc, kl) = jax.lax.scan(
             epoch, (pa, pc, opt_a, opt_c, lr), jax.random.split(ks, cfg.epochs))
-        params = {"actor": pa["actor"], "log_std": pa["log_std"], "critic": pc}
-        stats = norm_update(stats, tr["obs"])
+        new = {"actor": pa["actor"], "log_std": pa["log_std"], "critic": pc}, norm_update(stats, tr["obs"])
+        ok = jnp.all(jnp.array([jnp.isfinite(x).all() for x in jax.tree.leaves(new)]))  # never keep a NaN update
+        params, stats = jax.tree.map(lambda a, b: jnp.where(ok, a, b), new, (params, stats))
+        opt_a, opt_c = jax.tree.map(lambda a, b: jnp.where(ok, a, b), (opt_a, opt_c), (opt_a0, opt_c0))
         m = tr["m"]
         ends = m["ep_end"].sum()
         info = {"reward": tr["r"].mean(), "ends": ends, "hits": m["goal_hit"].sum(), "tries": m["goal_try"].sum(),
@@ -207,7 +214,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
                 "reached": m["reached"].sum() / jnp.maximum(ends, 1), "drop": m["dropped"].sum() / jnp.maximum(ends, 1),
                 "e_kp": m["e_kp"].mean(), "gate": m["gate"].mean(), "thumb": m["thumb"].mean(),
                 "nfing": m["nfing"].mean(), "loss_a": la.mean(), "loss_c": lc.mean(), "kl": kl.mean(), "lr": lr,
-                "std": jnp.exp(params["log_std"]).mean()}
+                "std": jnp.exp(params["log_std"]).mean(), "skipped": 1.0 - ok}
         return params, opt_a, opt_c, stats, st, key, lr, info
 
     env_state = set_adr(env_state, adr)
@@ -234,7 +241,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
                    f"succ {info['success']:.2f} reach {info['reached']:.2f} drop {info['drop']:.2f}  "
                    f"e_kp {1000 * info['e_kp']:5.1f}mm gate {info['gate']:.2f} thumb {info['thumb']:.2f} "
                    f"nf {info['nfing']:.2f}  kl {info['kl']:.4f} lr {info['lr']:.1e} std {info['std']:.2f} "
-                   f"vl {info['loss_c']:.3f}  {info['sps']:,.0f} sps")
+                   f"vl {info['loss_c']:.3f}  {info['sps']:,.0f} sps" + ("  SKIPPED (non-finite)" if info["skipped"] else ""))
         if it % cfg.save_every == 0 or step >= cfg.steps:
             save(os.path.join(out, "latest.pkl"), params, stats, adr, step, cfg, extra)
             save(os.path.join(out, f"step_{step // 1_000_000:05d}M.pkl"), params, stats, adr, step, cfg, extra)

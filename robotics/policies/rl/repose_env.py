@@ -334,7 +334,7 @@ class ReposeEnv(Env):
         reward = (jnp.exp(-10.0 * d_h) + goal_r + (0.01 if self.gate_goal else 0.5) * gate
                   - 0.001 * jnp.sum(a ** 2))
         ph = self._hand(pw)
-        nan = jnp.isnan(data.qpos).any() | jnp.isnan(data.qvel).any()
+        nan = ~jnp.isfinite(data.qpos).all() | ~(jnp.abs(data.qvel) < 1e3).all()  # diverged (inf / NaN / blow-up)
         dropped = (jnp.linalg.norm(ph) > 0.12) | (ph[0] < 0.0) | nan
         t = info["t"] + 1
         trunc = (t >= EP_LEN) & ~dropped
@@ -363,8 +363,8 @@ class ReposeEnv(Env):
         q_new, i_new = self._init(k_new, L)
         i_new["adr"] = L
         info = jax.tree.map(lambda x, y: jnp.where(end, x, y), i_new, info)
-        data = data.replace(qpos=jnp.where(end, q_new, jnp.nan_to_num(data.qpos)),
-                            qvel=jnp.where(end, 0.0, jnp.nan_to_num(data.qvel)),
+        data = data.replace(qpos=jnp.where(end, q_new, data.qpos), qvel=jnp.where(end, 0.0, data.qvel),
+                            qacc_warmstart=jnp.where(end, 0.0, data.qacc_warmstart),
                             ctrl=jnp.where(end, q_new[:20], data.ctrl))
         data = mjx.forward(self._model(info, kn["g"]), data)
         obs = self._obs(data, info, k_obs)
