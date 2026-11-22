@@ -623,7 +623,8 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
 - Palm up (no tilt), flat hand at reset. Object per world: box 50% (half extents 20–32 mm × 0.75–1.25 per axis,
   35%: one axis × 1.6–2.8, ≤ 70 mm), cylinder 30% (r 18–32 mm, half length 18–65 mm), sphere 20% (r 20–32 mm);
   density 300–700 kg/m³. Dropped from 9 mm above the palm in a random orientation.
-- Goal: random rotation of the start orientation (angle ≤ ADR max), resting height of that orientation + 0–10 mm,
+- Goal: random rotation of the start orientation (angle 0.8 rad to ADR max, see `min_ang` below), resting height of
+  that orientation + 0–10 mm,
   ±10 mm in the palm plane.
 - Reward (ADEPT form): exp(−10·d_h) + 5·exp(−α·e_kp)·gate + 0.01·gate − 0.001·|a|². d_h = largest fingertip-to-
   surface distance, e_kp = mean distance of 8 keypoints (±40 mm cube in the object frame) to the goal, gate = thumb
@@ -654,5 +655,25 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   contact fraction thumb 0.69, pinky 0.70, middle 0.35, ring 0.22, index 0.12, palm 0.43. The ADR keeps the
   success rate near its 0.4 threshold, so progress shows in the level, not in the success rate.
 
-### Sol run
-- `repose_pre` (job 2128123): 2B steps, 4096 envs, fixed LR, one A100, 10 h limit. Result: pending.
+### First long runs: the ADEPT reward stalls (diagnosis)
+- Sol `repose_pre` (job 2128123, A100, 4096 envs, ~93k steps/s ≈ the laptop at 2048 envs) and a local 400M
+  continuation of the smoke run: per ADR level the mean success stays at 0.33 (local L 10–15: 0.32–0.33, per-iteration
+  max 0.40–0.41). The level rose only on noisy iterations crossing 0.4, not on real progress. Sol job cancelled after
+  22 min (118M steps, L 13, success 0.34).
+- Goal-directedness check (local 176M steps, L 15, 1024 episodes, by start-to-goal angle): goals 0–0.3 rad end
+  0.52 rad off (start 0.16: the grasp turns the object away), 1.5+ rad close only ~0.3 rad (1.63 → 1.31). The
+  policy learned a thumb + pinky clamp (gate on 80% of steps) but not goal-directed reorientation; the successes are
+  goals near where the clamp leaves the object.
+- Fixes tested at the same budget (60M, 2048 envs, seed 0), all with a smoothed ADR criterion (goal success rate over
+  the last 10 iterations at the level > 0.4): R0 = ADEPT reward; R1 = goal term without the gate (gate = 0.5 bonus);
+  R2 = R1 + keypoint progress (100 × Δe_kp, ±0.5 per step) + 25 per goal reached, new goal from the current
+  orientation on each success (classic in-hand recipe, as in `cube_env`).
+- Result (fair test: every checkpoint in the same single-goal env at a fixed level, by start-to-goal angle): none of
+  R0–R2 turns the object toward the goal (L 20, 0.5–1.0 rad: 0.75 → 0.87 / 0.96 / 0.97; 1.0–1.6 rad: 1.31 → 1.28 /
+  1.44 / 1.41). R0 best (succ 0.15, thumb 0.65). R2's ADR 15 came from cheap hits (new goals near the current pose).
+- Root cause: goal angle uniform in [0, ADR max] → many goals already within tol at reset: L 0 100%, L 5 79%,
+  L 10 50%, L 15 34%, L 20 25%. The 0.33–0.38 plateau = that fraction; ADR rose on catch-and-hold alone.
+- Fix `min_ang` = 0.8 rad (goal angle in [0.8, max(ADR max, 1.2)]): pre-solved 0% at every level. Same budget:
+  R0 + min_ang success 0.07 → 0.37 over 60M (still rising, L 0) and turns the object (L 0: 0.90 → 0.72,
+  1.10 → 0.87 rad; reach 0.51, drop 0.12, thumb 0.86); R2 + min_ang collapses (no contact, success 0.01).
+  Chosen default: ADEPT gate + min_ang 0.8.

@@ -1,6 +1,7 @@
 """Compact PPO in JAX for dict-obs envs that auto-reset inside step (repose_env): separate actor / critic MLPs
 (ELU), state-independent log-std, running obs normalization, KL-adaptive actor LR, separate critic LR, and an
-ADR hook: the level lives in env info['adr'] and rises by 1 when the success rate of finished episodes > threshold.
+ADR hook: the level lives in env info['adr'] and rises by 1 when the goal success rate (env metrics goal_hit /
+goal_try) over the last adr_window iterations at this level exceeds adr_threshold.
 Truncated steps are masked out of GAE (brax style)."""
 import dataclasses
 import json
@@ -26,7 +27,7 @@ class Config:
     clip: float = 0.2
     actor_lr: float = 3e-4
     critic_lr: float = 3e-4
-    kl_target: float = 0.01        # adaptive actor LR (rl_games rule); 0 = fixed
+    kl_target: float = 0.0         # > 0: adaptive actor LR (rl_games rule); smoke: 0.01 kept the LR at 1e-6-6e-5
     entropy: float = 1e-3
     max_grad_norm: float = 1.0
     reward_scale: float = 0.1
@@ -35,7 +36,7 @@ class Config:
     obs_clip: float = 5.0
     adr_threshold: float = 0.4
     adr_max: int = 50
-    adr_wait: int = 3              # iterations between level-ups
+    adr_window: int = 10           # iterations averaged (at the current level) for a level-up
     save_every: int = 50           # iterations
     seed: int = 0
 
@@ -201,7 +202,8 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         stats = norm_update(stats, tr["obs"])
         m = tr["m"]
         ends = m["ep_end"].sum()
-        info = {"reward": tr["r"].mean(), "ends": ends, "success": m["success"].sum() / jnp.maximum(ends, 1),
+        info = {"reward": tr["r"].mean(), "ends": ends, "hits": m["goal_hit"].sum(), "tries": m["goal_try"].sum(),
+                "success": m["success"].sum() / jnp.maximum(ends, 1),
                 "reached": m["reached"].sum() / jnp.maximum(ends, 1), "drop": m["dropped"].sum() / jnp.maximum(ends, 1),
                 "e_kp": m["e_kp"].mean(), "gate": m["gate"].mean(), "thumb": m["thumb"].mean(),
                 "nfing": m["nfing"].mean(), "loss_a": la.mean(), "loss_c": lc.mean(), "kl": kl.mean(), "lr": lr,
@@ -209,7 +211,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         return params, opt_a, opt_c, stats, st, key, lr, info
 
     env_state = set_adr(env_state, adr)
-    lr, it, step, last_up = jnp.array(cfg.actor_lr), 0, step0, -cfg.adr_wait
+    lr, it, step, win = jnp.array(cfg.actor_lr), 0, step0, []
     hist = open(os.path.join(out, "history.jsonl"), "a")
     t0, s0 = time.time(), step
     while step < cfg.steps:
@@ -217,14 +219,18 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
                                                                           key, lr)
         info = {k: float(v) for k, v in info.items()}
         it, step = it + 1, step + N * T
-        if info["ends"] > 0 and info["success"] > cfg.adr_threshold and adr < cfg.adr_max and it - last_up >= cfg.adr_wait:
-            adr, last_up = adr + 1, it
+        win = (win + [(info["hits"], info["tries"])])[-cfg.adr_window:]
+        goal = sum(h for h, _ in win) / max(sum(t for _, t in win), 1)
+        info.update(goal=info["hits"] / max(info["tries"], 1), goal_win=goal)
+        if len(win) == cfg.adr_window and goal > cfg.adr_threshold and adr < cfg.adr_max:
+            adr, win = adr + 1, []
             env_state = set_adr(env_state, adr)
         info.update(it=it, step=step, adr=adr, sps=(step - s0) / (time.time() - t0), time=time.time() - t0)
         hist.write(json.dumps(info) + "\n")
         hist.flush()
         if it % 10 == 0 or it == 1:
             log_fn(f"{info['time']:7.0f}s it {it:5d} step {step / 1e6:8.1f}M  adr {adr:2d}  r {info['reward']:.3f}  "
+                   f"goal {info['goal']:.2f} ({info['goal_win']:.2f}) hits/ep {info['hits'] / max(info['ends'], 1):.2f} "
                    f"succ {info['success']:.2f} reach {info['reached']:.2f} drop {info['drop']:.2f}  "
                    f"e_kp {1000 * info['e_kp']:5.1f}mm gate {info['gate']:.2f} thumb {info['thumb']:.2f} "
                    f"nf {info['nfing']:.2f}  kl {info['kl']:.4f} lr {info['lr']:.1e} std {info['std']:.2f} "

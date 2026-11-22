@@ -1,7 +1,11 @@
 """ADEPT-style hand-only reposing pretraining (MJX-Warp): palm-up HX5 moves a random primitive (box / cylinder /
 sphere, size per world) to a goal pose. Reward = reach + keypoint goal term gated by thumb + finger contact.
 An ADR level (0..50, set by the trainer in info['adr']) ramps gravity, goal angle, goal sharpness, success
-tolerance and physics DR. Dict obs: 'state' (noisy actor), 'privileged_state' (critic). Episodes auto-reset."""
+tolerance and physics DR. Dict obs: 'state' (noisy actor), 'privileged_state' (critic). Episodes auto-reset.
+gate_goal=False pays the goal term without the contact gate (gate = 0.5 bonus); consecutive=True adds keypoint
+progress + a success bonus and samples a new goal from the current orientation on each success.
+min_ang: smallest goal rotation (rad), so no goal is already solved at reset.
+Metrics goal_hit / goal_try feed the trainer's ADR (success rate per goal attempt)."""
 import jax
 import jax.numpy as jnp
 import mujoco
@@ -138,8 +142,10 @@ def build_model(sim_dt=0.005):
 
 
 class ReposeEnv(Env):
-    def __init__(self, nworld, ctrl_dt=0.05, sim_dt=0.005, action_scale=0.15, windup=0.3, ramp=True):
+    def __init__(self, nworld, ctrl_dt=0.05, sim_dt=0.005, action_scale=0.15, windup=0.3, ramp=True,
+                 gate_goal=True, consecutive=False, min_ang=0.8):
         self.nworld, self.action_scale, self.windup, self.ramp = nworld, action_scale, windup, ramp
+        self.gate_goal, self.consecutive, self.min_ang = gate_goal, consecutive, min_ang
         self.mj_model, R, o = build_model(sim_dt)
         m = self.mj_model
         self.mjx_model = mjx.put_model(m, impl="warp")
@@ -214,6 +220,20 @@ class ReposeEnv(Env):
     def _kp(self, pos, quat):
         return pos + KP @ qmat(quat).T
 
+    def _e_kp(self, p, q, pg, qg):
+        return jnp.linalg.norm(self._kp(p, q) - self._kp(pg, qg), axis=-1).mean()
+
+    def _goal(self, rng, shape, size, q_from, L):
+        """Goal: random rotation (angle in [min_ang, max(ADR max, min_ang + 0.4)]) of q_from, resting height of
+        that orientation + 0-10 mm, +-10 mm in the palm plane."""
+        k = jax.random.split(rng, 4)
+        u = lambda key, lo, hi, shape=(): jax.random.uniform(key, shape, minval=lo, maxval=hi)
+        ax = jax.random.normal(k[0], (3,))
+        hi = jnp.maximum(knobs(L)["ang"], self.min_ang + 0.4) if self.min_ang > 0 else knobs(L)["ang"]
+        qg = qmul(qaxis(ax / jnp.linalg.norm(ax) * u(k[1], self.min_ang, hi)), q_from)
+        hg = support(shape, size, qmat(qg).T @ self.R[:, 0])
+        return self.o + self.R @ (P0 + jnp.array([hg + u(k[2], 0.0, 0.01), *u(k[3], -0.01, 0.01, (2,))])), qg
+
     def _init(self, rng, L):
         """New episode: flat hand, random object dropped above the palm, goal = random rotation of the start."""
         kn = knobs(L)
@@ -223,16 +243,12 @@ class ReposeEnv(Env):
         shape, size, rho = sample_object(k[1])
         q0 = jax.random.normal(k[2], (4,))
         q0 = q0 / jnp.linalg.norm(q0)
-        n = self.R[:, 0]  # palm normal (world)
-        h0 = support(shape, size, qmat(q0).T @ n)
+        h0 = support(shape, size, qmat(q0).T @ self.R[:, 0])  # along the palm normal
         p0 = self.o + self.R @ (P0 + jnp.array([SPAWN_X - PALM_X + h0, *u(k[3], -0.01, 0.01, (2,))]))
-        ax = jax.random.normal(k[4], (3,))
-        rel = qaxis(ax / jnp.linalg.norm(ax) * u(k[5], 0.0, kn["ang"]))
-        qg = qmul(rel, q0)
-        hg = support(shape, size, qmat(qg).T @ n)
-        pg = self.o + self.R @ (P0 + jnp.array([hg + u(k[6], 0.0, 0.01), *u(k[7], -0.01, 0.01, (2,))]))
+        pg, qg = self._goal(k[4], shape, size, q0, L)
         qpos = jnp.concatenate([hand_q, p0, q0])
         info = {"rng": k[8], "shape": shape, "size": size, "rho": rho, "goal_p": pg, "goal_q": qg,
+                "e_prev": self._e_kp(p0, q0, pg, qg),
                 "dr": self._sample_dr(k[9], kn["w"]), "ctrl": hand_q, "abuf": jnp.zeros((2, 20)),
                 "last_a": jnp.zeros(20), "t": jnp.zeros((), jnp.int32), "reached": jnp.zeros(()),
                 "o_bias": 0.001 * jax.random.normal(jax.random.fold_in(k[3], 1), (3,))}
@@ -280,7 +296,7 @@ class ReposeEnv(Env):
         obs = self._obs(data, info, jax.random.fold_in(rng, 7))
         z = jnp.zeros(())
         metrics = {"ep_end": z, "success": z, "reached": z, "dropped": z, "e_kp": z, "gate": z, "thumb": z,
-                   "nfing": z, "trunc": z}
+                   "nfing": z, "trunc": z, "goal_hit": z, "goal_try": z}
         return State(data, obs, z, z, metrics, info)
 
     def step(self, state, action):
@@ -307,14 +323,15 @@ class ReposeEnv(Env):
             sub = lambda _, d: mjx.step(mdl, d)
         data = jax.lax.fori_loop(0, self.n_frames, sub, data)
 
-        # reward (ADEPT): reach + gated keypoint term + small gate bonus
+        # reward (ADEPT): reach + keypoint goal term (gated by thumb + finger contact) + gate bonus
         pw, qw = data.qpos[20:23], data.qpos[23:27]
-        e_kp = jnp.linalg.norm(self._kp(pw, qw) - self._kp(info["goal_p"], info["goal_q"]), axis=-1).mean()
+        e_kp = self._e_kp(pw, qw, info["goal_p"], info["goal_q"])
         tips_o = (data.site_xpos[self.tips] - pw) @ qmat(qw)
         d_h = jnp.maximum(surf_dist(info["shape"], info["size"], tips_o), 0.0).max()
         f = jnp.linalg.norm(data.sensordata.reshape(6, 3), axis=-1)
         gate = (f[0] > GATE_N) & (f[1:5].max() > GATE_N)
-        reward = (jnp.exp(-10.0 * d_h) + 5.0 * jnp.exp(-kn["alpha"] * e_kp) * gate + 0.01 * gate
+        goal_r = 5.0 * jnp.exp(-kn["alpha"] * e_kp) * (gate if self.gate_goal else 1.0)
+        reward = (jnp.exp(-10.0 * d_h) + goal_r + (0.01 if self.gate_goal else 0.5) * gate
                   - 0.001 * jnp.sum(a ** 2))
         ph = self._hand(pw)
         nan = jnp.isnan(data.qpos).any() | jnp.isnan(data.qvel).any()
@@ -324,12 +341,23 @@ class ReposeEnv(Env):
         end = dropped | trunc
         reached = jnp.maximum(info["reached"], (e_kp < kn["tol"]).astype(jnp.float32))
         success = trunc & (e_kp < kn["tol"])
+        goal_p, goal_q, e_prev = info["goal_p"], info["goal_q"], e_kp
+        if self.consecutive:  # progress (+-0.5 per step at 5 mm) + bonus, then a new goal from here
+            hit = (e_kp < kn["tol"]) & ~dropped
+            reward = reward + 100.0 * jnp.clip(info["e_prev"] - e_kp, -0.005, 0.005) + 25.0 * hit
+            pg2, qg2 = self._goal(jax.random.fold_in(k_new, 1), info["shape"], info["size"], qw, L)
+            goal_p, goal_q = jnp.where(hit, pg2, goal_p), jnp.where(hit, qg2, goal_q)
+            e_prev = self._e_kp(pw, qw, goal_p, goal_q)
+            goal_hit, goal_try = hit, hit.astype(jnp.float32) + end
+        else:
+            goal_hit, goal_try = success, end
         metrics = {"ep_end": end.astype(jnp.float32), "success": success.astype(jnp.float32),
                    "reached": reached * end, "dropped": (dropped & ~nan).astype(jnp.float32), "e_kp": e_kp,
                    "gate": gate.astype(jnp.float32), "thumb": (f[0] > GATE_N).astype(jnp.float32),
-                   "nfing": (f[:5] > GATE_N).sum().astype(jnp.float32), "trunc": trunc.astype(jnp.float32)}
+                   "nfing": (f[:5] > GATE_N).sum().astype(jnp.float32), "trunc": trunc.astype(jnp.float32),
+                   "goal_hit": goal_hit.astype(jnp.float32), "goal_try": goal_try.astype(jnp.float32)}
         info = {**info, "rng": rng, "ctrl": cmd, "abuf": jnp.stack([a, ab[0]]), "last_a": a, "t": t,
-                "reached": reached}
+                "reached": reached, "goal_p": goal_p, "goal_q": goal_q, "e_prev": e_prev}
 
         # auto reset: new object / goal / DR sample for ended worlds (only qpos / qvel / ctrl are per world)
         q_new, i_new = self._init(k_new, L)

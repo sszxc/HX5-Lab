@@ -54,13 +54,14 @@ Shared arguments: `--steps` env steps, `--envs` parallel envs, `--evals` evals d
 ### ADEPT-style reposing (compact PPO + ADR, MuJoCo Warp)
 
 `ppo.py` is a self-contained PPO (no brax trainer): separate actor / critic MLPs, running obs normalization, an ADR
-level in the env's `info['adr']` (+1 when the success rate of finished episodes in one iteration exceeds 0.4).
+level in the env's `info['adr']` (+1 when the goal success rate over the last 10 iterations at the level exceeds
+0.4).
 Checkpoints: `<out>/latest.pkl` and `<out>/step_<M>M.pkl` (params, obs stats, ADR level, step); `history.jsonl` has
 one line of metrics per iteration. `--restore` continues from a checkpoint (its step count and ADR level).
 
 | Command | Defaults | Notes |
 |---|---|---|
-| `python -m robotics.policies.rl.repose_train` | `--steps 1000000000 --envs 4096 --out out/rl/repose/pre` | `--ppo key=value ...` overrides `ppo.Config` (e.g. `kl_target=0` fixed actor LR, `save_every=200`). Local 16 GB GPU: `--envs 2048` with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.35` (~95k steps/s) |
+| `python -m robotics.policies.rl.repose_train` | `--steps 1000000000 --envs 4096 --out out/rl/repose/pre` | `--ppo key=value ...` overrides `ppo.Config` (e.g. `save_every=200`; actor LR fixed unless `kl_target>0`). Reward variants: `--gate_goal 0`, `--consecutive 1`, `--min_ang 0` (defaults = the chosen ADEPT gate + goals ≥ 0.8 rad). Local 16 GB GPU: `--envs 2048` with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.35` (~95k steps/s) |
 | `MUJOCO_GL=egl python -m robotics.policies.rl.repose_eval CKPT` | `--n 512`, ADR level of the checkpoint (`--adr`) | First episode of each world: success / drop / final keypoint error by shape, finger contact fractions → `<ckpt>_adr<L>_eval.json`; `--video` → `<ckpt>_adr<L>.mp4` (6 worlds, goal = green ghost) |
 
 ### Sol (ASU HPC)
@@ -71,7 +72,7 @@ outputs under `/scratch/xzhan742/hx5lab/out`, logs in `logs/<job name>-<id>.out`
 
 ```
 hpc/sync.sh
-ssh xzhan742@sol.asu.edu 'cd /scratch/xzhan742/hx5lab/repo/hpc && sbatch -J repose_pre -t 10:00:00 train.sbatch robotics.policies.rl.repose_train --steps 2000000000 --ppo kl_target=0 save_every=200'
+ssh xzhan742@sol.asu.edu 'cd /scratch/xzhan742/hx5lab/repo/hpc && sbatch -J repose_pre -t 10:00:00 train.sbatch robotics.policies.rl.repose_train --steps 2000000000 --ppo save_every=200'
 ```
 
 ### CPU eval (video)

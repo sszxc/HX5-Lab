@@ -17,14 +17,14 @@ SHAPES = ("box", "cyl", "sph")
 
 
 def run(ck, adr, n, seed=0, record=0):
-    env = R.ReposeEnv(n)
+    env = R.ReposeEnv(n, **ck.get("env", {}))
     cfg = ck["cfg"]
     reset, step = jax.jit(jax.vmap(env.reset, in_axes=(0, None))), jax.jit(jax.vmap(env.step))
     pol = jax.jit(lambda o: ppo.policy_mean(ck["params"], ck["norm"], o, cfg["obs_clip"]))
     s = reset(jax.random.split(jax.random.PRNGKey(seed), n), float(adr))
     first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q")}
     done = np.zeros(n, bool)
-    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len")}
+    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits")}
     contact = np.zeros((n, 6))
     frames = []
     for t in range(R.EP_LEN):
@@ -34,6 +34,7 @@ def run(ck, adr, n, seed=0, record=0):
         live = ~done
         contact[live] += f[live]
         out["len"][live] += 1
+        out["hits"][live] += m["goal_hit"][live]
         end = (m["ep_end"] > 0) & live
         if record:  # an ended world's post-step state is already the next episode's reset
             frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy()))
@@ -41,7 +42,7 @@ def run(ck, adr, n, seed=0, record=0):
             out[k][end] = m[src][end]
         done |= end
     res = {"adr": adr, "n": n, "success": out["success"].mean(), "drop": out["dropped"].mean(),
-           "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean()}
+           "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean(), "goal_hits": out["hits"].mean()}
     for i, name in enumerate(SHAPES):
         sel = first["shape"] == i
         res[f"success_{name}"] = out["success"][sel].mean() if sel.any() else float("nan")

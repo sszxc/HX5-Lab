@@ -16,6 +16,9 @@ if __name__ == "__main__":
     p.add_argument("--restore", help="checkpoint .pkl to continue from (params, obs stats, ADR level, step)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--ppo", nargs="*", default=[], help="Config overrides key=value (see ppo.Config)")
+    p.add_argument("--gate_goal", type=int, default=1, help="1: goal term gated by thumb + finger contact (ADEPT)")
+    p.add_argument("--consecutive", type=int, default=0, help="1: progress + success bonus + new goal on success")
+    p.add_argument("--min_ang", type=float, default=0.8, help="min goal rotation (rad); 0: uniform up to ADR max")
     a = p.parse_args()
     cfg = ppo.Config(steps=a.steps, envs=a.envs, seed=a.seed)
     types = {f.name: f.type for f in dataclasses.fields(ppo.Config)}
@@ -30,5 +33,6 @@ if __name__ == "__main__":
         log.write(line + "\n")
         log.flush()
 
-    log_fn(f"config {dataclasses.asdict(cfg)}")
-    ppo.train(ReposeEnv(a.envs), cfg, a.out, restore=a.restore, log_fn=log_fn)
+    env_kw = dict(gate_goal=bool(a.gate_goal), consecutive=bool(a.consecutive), min_ang=a.min_ang)
+    log_fn(f"config {dataclasses.asdict(cfg)} env {env_kw}")
+    ppo.train(ReposeEnv(a.envs, **env_kw), cfg, a.out, restore=a.restore, log_fn=log_fn, extra={"env": env_kw})
