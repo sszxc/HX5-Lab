@@ -739,3 +739,25 @@ Design (same for both tasks; user chose A then B, local GPU only):
   center. CPU MuJoCo needs midphase off after resizing the object geom (the body BVH keeps the compiled 25 mm size).
 - Zero-shot prior: A L 20 0.37 turns / ep (drop 0.4%), L 50 0.18. B L 0 / 20 / 50 success 0.18 / 0.15 / 0.07, drop
   ~9%. BC student (B): L 20 0.15, L 50 0.07, drop 8% (= teacher).
+- A result (`out/rl/rotate/`, fair eval = quarter turns per 10 s, 512 episodes, full gravity; drop ≤ 1% everywhere):
+
+  | arm | seeds | L 50 at 100M / 200M / 300M | L 20 at 300M | first ADR 50 |
+  |---|---|---|---|---|
+  | prior, zero-shot | – | 0.18 | 0.37 | – |
+  | ADEPT (LR 1e-5, clip 0.05, warm-up 20) | 0, 1 | 1.3 / 2.3 / 3.2 (both) | 4.3 | 45M |
+  | naive FT (LR 3e-4) | 0–3 | 6.8–7.4 / 11.0–11.4 / 12.3–13.3 | 13.1–13.8 | 35–38M |
+  | scratch, full gravity | 1, 2, 3 | 17.6 / 13.9 / 11.6 → 19.1 / 16.0 / 12.9 | 13.5–19.6 | 38–49M |
+  | scratch, full gravity | 0 | 0.03 / 0.03 / 0.31 (broke out at ~220M, ADR 39) | 1.05 | never |
+  | scratch, g curriculum | 0, 1 | 0 (s1 never touches the cube, stopped at 100M) | 0 | never |
+- A reading: the prior buys reliability, not peak speed. Naive FT is the most reproducible arm (4 seeds within ±0.5)
+  and did not collapse (unlike ADEPT's naive-FT ablation). Scratch at full gravity is bimodal: 3 / 4 seeds find a
+  fast gait by ~50M and end at or above FT, 1 / 4 stalls for 200M. ADEPT's conservative LR is too slow for a 300M
+  budget (ADEPT used ~3B per task). The gravity curriculum blocks scratch here (the cube floats off at g ≈ 0).
+- Checks: hand–cube penetration in CPU replay (6 worlds × 200 steps) is the prior's level for every final policy
+  (median 0.4–0.6 mm, max 3.4–4.0 mm). Joint speed: post-trained gaits run near the action limit (3 rad/s), mean
+  0.95 (ADEPT) / 1.26 (FT) / 1.43 (scratch s1) rad/s vs 0.43 for the prior; > 1 rad/s on 38–61% of joint-steps
+  (likely too fast for the real hand, cf. Baoding v5). Gaits: FT / ADEPT use thumb + index + middle + pinky (ring
+  < 4%); scratch seeds differ (s1: no middle finger; s3: no index finger).
+- ADR caveat on A: with ~0 drops all episodes end together every 200 steps, so per-iteration goal rates (and the
+  training "hits/ep") swing with how many episode ends fall in the 10-iteration window; early level-ups are partly
+  this artifact (all arms alike). Fair evals are unaffected.
