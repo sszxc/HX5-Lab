@@ -761,3 +761,26 @@ Design (same for both tasks; user chose A then B, local GPU only):
 - ADR caveat on A: with ~0 drops all episodes end together every 200 steps, so per-iteration goal rates (and the
   training "hits/ep") swing with how many episode ends fall in the 10-iteration window; early level-ups are partly
   this artifact (all arms alike). Fair evals are unaffected.
+- B result (`out/rl/stand/`, fair eval = success at the episode end, L 50 = tol 20 mm, 512 episodes, full gravity):
+
+  | arm | seeds | L 50 at 50M / 100M / 200M / 300M | first ADR 50 | final drop |
+  |---|---|---|---|---|
+  | prior zero-shot / BC student | – | 0.07 / 0.07 | – | 8% |
+  | ADEPT (BC → warm-up 20 → LR 1e-5, clip 0.05) | 0, 1 | 0.90 / 0.96 / 0.98 / 0.99 (both) | 43M | 1% |
+  | naive FT (BC → LR 3e-4) | 0–3 | 0.98–1.00 / 0.98–1.00 / 0.98–0.99 / 0.97–0.99 | 35–36M | ≤ 1% |
+  | scratch, full gravity | 2 | 0.99 / 0.99 / 1.00 / 0.99 | 42M | 0 |
+  | scratch, full gravity | 0, 3 | 0 / 0 / 0.99, 0.88 / 0.99 | 143M, 214M | 0.4% |
+  | scratch, full gravity | 1 | 0 / 0 / 0 / 0 (L 20: 1.00; steady 22.7 mm error) | never (L 44) | 0 |
+- B reading: here the prior is a clear sample-efficiency and reliability win: all 4 FT seeds (and both ADEPT seeds,
+  ~0.9) solve it by 50M; scratch solves it by 50M in 1 / 4 seeds, by 300M in 3 / 4. Final success saturates (~0.98–
+  0.99) for every arm that solves it. ADEPT's conservative LR is enough here (small change from the BC student) and
+  matches FT by 200M; naive FT never collapsed. Two stances: lifted 5 mm by the fingers (e_kp ~1–3 mm, palm contact
+  ~0.1) or resting on the palm (e_kp ~4.4 mm, palm ~0.4–0.7; ADEPT, FT s2 / s3).
+- B checks: penetration at the prior's level (median 0.3–0.6 mm, max ≤ 3.6 mm); joint speed mean 0.38 (FT) / 0.42
+  (ADEPT) / 0.59 (scratch) rad/s, > 1 rad/s on 12–21% of joint-steps: a quick flip, then a static hold, much
+  slower than A.
+- Overall (hand only, sim, no physics DR): the reposing prior did transfer: naive FT from it was the most reliable arm
+  on both tasks (8 / 8 seeds), and on B it cut the steps to solve by ~3–6× for 3 of 4 scratch seeds. It did not raise
+  peak performance: on A, lucky scratch seeds found a faster gait than FT ever reached (FT keeps the prior's
+  slower grasp). ADEPT's conservative post-training was never needed (naive FT did not forget) and cost speed on A.
+  Caveats: one pretraining run, simple in-distribution tasks, physics DR off, eval noise ±0.05 (A), 2–4 seeds.
