@@ -720,8 +720,10 @@ Design (same for both tasks; user chose A then B, local GPU only):
   actor / critic LR 3e-4, clip 0.2, no warm-up); ADEPT (prior → [BC if the obs changes] → critic-only warm-up
   20 iterations → actor LR 1e-5, clip 0.05, critic LR 3e-4). Obs normalizer stats come with the prior.
 - Downstream ADR as in pretraining (α 15 → 30, tol 40 → 20 mm over L 0–50). Gravity: full at every level for the
-  prior arms; scratch keeps the 0 → g curriculum (L 0–20), its strongest setting. Reason: the prior forgot g = 0 (its
-  normalized g feature at g = 0 is −3.6; zero-shot rotate at g = 0 drops 65% of cubes vs 0.4% at full gravity).
+  prior arms (the prior forgot g = 0: its normalized g feature at g = 0 is −3.6; zero-shot rotate at g = 0 drops 65%
+  of cubes vs 0.4% at full gravity). Scratch first kept the 0 → g curriculum (L 0–20, `scratch_*`), assumed to be its
+  best setting; on A the full-gravity control (`scratchg1_*`) was far better (50M: 0.47 vs 0.07 turns / ep), so
+  full-gravity scratch is the main scratch arm (B: `scratchg1_s0/1`, curriculum control `scratch_s0` only).
 - Fair eval: deterministic, 512 episodes, full gravity, L 20 and L 50. Warp rollouts are not deterministic: four
   identical evals of the prior (rotate, L 20) gave 0.37 / 0.35 / 0.31 / 0.30 turns per episode, so ±0.05 is noise.
 - A, `rotate_env.py`: 50 mm cube (600 kg/m³ → 75 g, not weighed), starts face down with random yaw; goal chain of
