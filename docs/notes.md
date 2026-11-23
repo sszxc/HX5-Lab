@@ -711,3 +711,29 @@ Comparison planned for the downstream: from scratch vs naive fine-tune vs ADEPT 
   L 10 succ 0.41 (box 0.29, cyl 0.24, sphere 0.94), L 20 0.37 (0.25 / 0.22 / 0.87), L 25 0.32 (0.18 / 0.18 / 0.83),
   drop 0.21–0.24; video `step_03200M_adr25.mp4`. Not trained with physics DR (ADR never passed 25).
   Open: why boxes / cylinders stay at ~0.2–0.3 (grasp style: wrap against the palm, index / ring rarely used).
+
+## ADEPT-style post-training, hand only: scratch vs naive FT vs ADEPT (2026-11-22; `rotate_env.py`, `stand_env.py`, `bc.py`)
+Question: does the reposing prior (`pre4/step_03200M.pkl`) plus conservative post-training beat training from scratch
+on simple downstream tasks with the user's objects? Sim only, privileged teacher obs, physics DR off at every level.
+Design (same for both tasks; user chose A then B, local GPU only):
+- Arms × seeds 0, 1, 300M env steps each, 2048 envs: scratch (random init); naive FT (prior weights, standard PPO:
+  actor / critic LR 3e-4, clip 0.2, no warm-up); ADEPT (prior → [BC if the obs changes] → critic-only warm-up
+  20 iterations → actor LR 1e-5, clip 0.05, critic LR 3e-4). Obs normalizer stats come with the prior.
+- Downstream ADR as in pretraining (α 15 → 30, tol 40 → 20 mm over L 0–50). Gravity: full at every level for the
+  prior arms; scratch keeps the 0 → g curriculum (L 0–20), its strongest setting. Reason: the prior forgot g = 0 (its
+  normalized g feature at g = 0 is −3.6; zero-shot rotate at g = 0 drops 65% of cubes vs 0.4% at full gravity).
+- Fair eval: deterministic, 512 episodes, full gravity, L 20 and L 50. Warp rollouts are not deterministic: four
+  identical evals of the prior (rotate, L 20) gave 0.37 / 0.35 / 0.31 / 0.30 turns per episode, so ±0.05 is noise.
+- A, `rotate_env.py`: 50 mm cube (600 kg/m³ → 75 g, not weighed), starts face down with random yaw; goal chain of
+  +90° about the palm normal (new goal = old goal + 90° on each hit), palm center, 5 mm above resting height.
+  Reward = ADEPT terms + keypoint progress + 100 per hit (25 in R2; at the prior's slow pace a smaller bonus makes
+  hovering just outside tol pay more than turning). Same obs as pretraining, so no BC. Metric: quarter turns / 10 s.
+- B, `stand_env.py`: 50×50×135 mm cuboid (600 kg/m³ → 203 g, not weighed), starts lying with its long axis within
+  ±45° of the finger direction; goal = nearest upright pose (minimal tilt, yaw kept, either end up) at the palm
+  center, recomputed each step; success = upright within tol at the episode end. Student obs drops the 31 goal dims
+  (153 actor / 173 critic), so the prior arms start from BC (`bc.py`: DAgger, β 1 → 0 over the first half, loss
+  ((μ_s − μ_t)/σ_t)², 100 iterations = 6.55M steps, counted in their 300M; critic fresh). FT = BC + standard PPO.
+- Feasibility (CPU check): the upright cuboid stays at 0° tilt on a flat or lightly curled palm-up hand at the palm
+  center. CPU MuJoCo needs midphase off after resizing the object geom (the body BVH keeps the compiled 25 mm size).
+- Zero-shot prior: A L 20 0.37 turns / ep (drop 0.4%), L 50 0.18. B L 0 / 20 / 50 success 0.18 / 0.15 / 0.07, drop
+  ~9%. BC student (B): L 20 0.15, L 50 0.07, drop 8% (= teacher).
