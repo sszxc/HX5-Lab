@@ -142,6 +142,9 @@ def build_model(sim_dt=0.005):
 
 
 class ReposeEnv(Env):
+    HIT_BONUS = 25.0   # consecutive mode: reward per goal reached
+    CHAIN = False      # consecutive mode: next goal from the old goal (True) or from the current pose (False)
+
     def __init__(self, nworld, ctrl_dt=0.05, sim_dt=0.005, action_scale=0.15, windup=0.3, ramp=True,
                  gate_goal=True, consecutive=False, min_ang=0.8):
         self.nworld, self.action_scale, self.windup, self.ramp = nworld, action_scale, windup, ramp
@@ -213,6 +216,17 @@ class ReposeEnv(Env):
                 "q_bias": w * u(k[7], (-DR["q_bias"], DR["q_bias"]), (20,)),
                 "delay": jnp.where(uu < w * DR["delay"][1], 2.0, jnp.where(uu < w * sum(DR["delay"]), 1.0, 0.0))}
 
+    # ---- task hooks (overridden by downstream envs) ----
+    def _knobs(self, L):
+        return knobs(L)
+
+    def _object(self, rng):
+        return sample_object(rng)
+
+    def _start_quat(self, rng):
+        q = jax.random.normal(rng, (4,))
+        return q / jnp.linalg.norm(q)
+
     # ---- frames ----
     def _hand(self, p):
         return (p - self.o) @ self.R - P0
@@ -229,20 +243,20 @@ class ReposeEnv(Env):
         k = jax.random.split(rng, 4)
         u = lambda key, lo, hi, shape=(): jax.random.uniform(key, shape, minval=lo, maxval=hi)
         ax = jax.random.normal(k[0], (3,))
-        hi = jnp.maximum(knobs(L)["ang"], self.min_ang + 0.4) if self.min_ang > 0 else knobs(L)["ang"]
+        ang = self._knobs(L)["ang"]
+        hi = jnp.maximum(ang, self.min_ang + 0.4) if self.min_ang > 0 else ang
         qg = qmul(qaxis(ax / jnp.linalg.norm(ax) * u(k[1], self.min_ang, hi)), q_from)
         hg = support(shape, size, qmat(qg).T @ self.R[:, 0])
         return self.o + self.R @ (P0 + jnp.array([hg + u(k[2], 0.0, 0.01), *u(k[3], -0.01, 0.01, (2,))])), qg
 
     def _init(self, rng, L):
         """New episode: flat hand, random object dropped above the palm, goal = random rotation of the start."""
-        kn = knobs(L)
+        kn = self._knobs(L)
         k = jax.random.split(rng, 10)
         u = lambda key, lo, hi, shape=(): jax.random.uniform(key, shape, minval=lo, maxval=hi)
         hand_q = jnp.clip(0.03 * jax.random.normal(k[0], (20,)), self.lo, self.hi)
-        shape, size, rho = sample_object(k[1])
-        q0 = jax.random.normal(k[2], (4,))
-        q0 = q0 / jnp.linalg.norm(q0)
+        shape, size, rho = self._object(k[1])
+        q0 = self._start_quat(k[2])
         h0 = support(shape, size, qmat(q0).T @ self.R[:, 0])  # along the palm normal
         p0 = self.o + self.R @ (P0 + jnp.array([SPAWN_X - PALM_X + h0, *u(k[3], -0.01, 0.01, (2,))]))
         pg, qg = self._goal(k[4], shape, size, q0, L)
@@ -266,7 +280,7 @@ class ReposeEnv(Env):
         pg, qg = self._hand(info["goal_p"]), canon(qmul(qconj(self.qR), info["goal_q"]))
         kpg = jax.vmap(self._hand)(self._kp(info["goal_p"], info["goal_q"]))
         onehot = jax.nn.one_hot(shape, 3)
-        g = knobs(info["adr"])["g"][None]
+        g = self._knobs(info["adr"])["g"][None]
         clean = jnp.concatenate([q, 0.1 * qd, info["ctrl"], tau, info["last_a"], 10 * tips.ravel(), 10 * p, qh,
                                  10 * kp.ravel(), 10 * pg, qg, 10 * (kpg - kp).ravel(), onehot, 10 * size, g])
         # actor: joint noise + zero offset, scaled/noisy current, noisy object pose (per-episode position bias)
@@ -292,7 +306,7 @@ class ReposeEnv(Env):
         info["adr"] = jnp.asarray(adr, jnp.float32)
         data = mjx.make_data(self.mj_model, impl="warp", naconmax=self.nworld * CON_PER_WORLD,
                               naccdmax=self.nworld * CCD_PER_WORLD, njmax=NJ_PER_WORLD)
-        data = mjx.forward(self._model(info, knobs(adr)["g"]), data.replace(qpos=qpos, ctrl=qpos[:20]))
+        data = mjx.forward(self._model(info, self._knobs(adr)["g"]), data.replace(qpos=qpos, ctrl=qpos[:20]))
         obs = self._obs(data, info, jax.random.fold_in(rng, 7))
         z = jnp.zeros(())
         metrics = {"ep_end": z, "success": z, "reached": z, "dropped": z, "e_kp": z, "gate": z, "thumb": z,
@@ -302,7 +316,7 @@ class ReposeEnv(Env):
     def step(self, state, action):
         data, info = state.pipeline_state, state.info
         L = info["adr"]
-        kn = knobs(L)
+        kn = self._knobs(L)
         rng, k_kick, k_obs, k_new = jax.random.split(info["rng"], 4)
         dr = info["dr"]
         a = jnp.clip(action, -1.0, 1.0)
@@ -344,8 +358,9 @@ class ReposeEnv(Env):
         goal_p, goal_q, e_prev = info["goal_p"], info["goal_q"], e_kp
         if self.consecutive:  # progress (+-0.5 per step at 5 mm) + bonus, then a new goal from here
             hit = (e_kp < kn["tol"]) & ~dropped
-            reward = reward + 100.0 * jnp.clip(info["e_prev"] - e_kp, -0.005, 0.005) + 25.0 * hit
-            pg2, qg2 = self._goal(jax.random.fold_in(k_new, 1), info["shape"], info["size"], qw, L)
+            reward = reward + 100.0 * jnp.clip(info["e_prev"] - e_kp, -0.005, 0.005) + self.HIT_BONUS * hit
+            q_from = info["goal_q"] if self.CHAIN else qw
+            pg2, qg2 = self._goal(jax.random.fold_in(k_new, 1), info["shape"], info["size"], q_from, L)
             goal_p, goal_q = jnp.where(hit, pg2, goal_p), jnp.where(hit, qg2, goal_q)
             e_prev = self._e_kp(pw, qw, goal_p, goal_q)
             goal_hit, goal_try = hit, hit.astype(jnp.float32) + end

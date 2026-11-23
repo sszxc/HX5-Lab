@@ -39,6 +39,7 @@ class Config:
     adr_threshold: float = 0.4
     adr_max: int = 50
     adr_window: int = 10           # iterations averaged (at the current level) for a level-up
+    critic_warmup: int = 0         # first iterations train the critic only (actor frozen; ADEPT post-training)
     save_every: int = 50           # iterations
     seed: int = 0
 
@@ -106,9 +107,10 @@ def load(path):
         return pickle.load(f)
 
 
-def train(env, cfg, out, restore=None, log_fn=print, extra=None):
+def train(env, cfg, out, restore=None, init=None, log_fn=print, extra=None):
     """Runs PPO until cfg.steps env steps (counting from a restored checkpoint's step); checkpoints to
-    out/latest.pkl and out/step_<M>M.pkl."""
+    out/latest.pkl and out/step_<M>M.pkl. init: weights + obs stats only (new task: step 0, ADR 0).
+    Stops early after 20 non-finite updates in a row."""
     os.makedirs(out, exist_ok=True)
     json.dump(dataclasses.asdict(cfg), open(os.path.join(out, "ppo.json"), "w"), indent=1)
     N, T, A = cfg.envs, cfg.unroll, env.action_size
@@ -119,6 +121,10 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
     if restore is not None:
         ck = load(restore)
         params, stats, adr, step0 = ck["params"], ck["norm"], ck["adr"], ck["step"]
+        params["log_std"] = jnp.minimum(params["log_std"], cfg.log_std_max)
+    elif init is not None:
+        ck = load(init)
+        params, stats = ck["params"], ck["norm"]
         params["log_std"] = jnp.minimum(params["log_std"], cfg.log_std_max)
     actor_opt = optax.chain(optax.clip_by_global_norm(cfg.max_grad_norm),
                             optax.inject_hyperparams(optax.adam)(learning_rate=cfg.actor_lr))
@@ -170,7 +176,7 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         return pg - cfg.entropy * ent + cfg.bounds * bl, 0.5 * ((v - b["ret"]) ** 2).mean(), kl
 
     @jax.jit
-    def iteration(params, opt_a, opt_c, stats, st, key, lr):
+    def iteration(params, opt_a, opt_c, stats, st, key, lr, actor_on):
         key, kr, ks = jax.random.split(key, 3)
         st, tr = rollout(params, stats, st, kr)
         crit = lambda o: mlp(params["critic"], normalize(stats["privileged_state"], o, cfg.obs_clip))[..., 0]
@@ -203,6 +209,8 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
             return jax.lax.scan(mb, (pa, pc, oa, oc, lr), perm)
         (pa, pc, opt_a, opt_c, lr), (la, lc, kl) = jax.lax.scan(
             epoch, (pa, pc, opt_a, opt_c, lr), jax.random.split(ks, cfg.epochs))
+        pa0 = {"actor": params["actor"], "log_std": params["log_std"]}
+        pa, opt_a = jax.tree.map(lambda a, b: jnp.where(actor_on, a, b), (pa, opt_a), (pa0, opt_a0))
         new = {"actor": pa["actor"], "log_std": pa["log_std"], "critic": pc}, norm_update(stats, tr["obs"])
         ok = jnp.all(jnp.array([jnp.isfinite(x).all() for x in jax.tree.leaves(new)]))  # never keep a NaN update
         params, stats = jax.tree.map(lambda a, b: jnp.where(ok, a, b), new, (params, stats))
@@ -218,12 +226,12 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
         return params, opt_a, opt_c, stats, st, key, lr, info
 
     env_state = set_adr(env_state, adr)
-    lr, it, step, win = jnp.array(cfg.actor_lr), 0, step0, []
+    lr, it, step, win, bad = jnp.array(cfg.actor_lr), 0, step0, [], 0
     hist = open(os.path.join(out, "history.jsonl"), "a")
     t0, s0 = time.time(), step
     while step < cfg.steps:
         params, opt_a, opt_c, stats, env_state, key, lr, info = iteration(params, opt_a, opt_c, stats, env_state,
-                                                                          key, lr)
+                                                                          key, lr, jnp.array(it >= cfg.critic_warmup))
         info = {k: float(v) for k, v in info.items()}
         it, step = it + 1, step + N * T
         win = (win + [(info["hits"], info["tries"])])[-cfg.adr_window:]
@@ -242,6 +250,10 @@ def train(env, cfg, out, restore=None, log_fn=print, extra=None):
                    f"e_kp {1000 * info['e_kp']:5.1f}mm gate {info['gate']:.2f} thumb {info['thumb']:.2f} "
                    f"nf {info['nfing']:.2f}  kl {info['kl']:.4f} lr {info['lr']:.1e} std {info['std']:.2f} "
                    f"vl {info['loss_c']:.3f}  {info['sps']:,.0f} sps" + ("  SKIPPED (non-finite)" if info["skipped"] else ""))
+        bad = bad + 1 if info["skipped"] else 0
+        if bad >= 20:
+            log_fn(f"STOP: {bad} non-finite updates in a row at step {step / 1e6:.1f}M")
+            break
         if it % cfg.save_every == 0 or step >= cfg.steps:
             save(os.path.join(out, "latest.pkl"), params, stats, adr, step, cfg, extra)
             save(os.path.join(out, f"step_{step // 1_000_000:05d}M.pkl"), params, stats, adr, step, cfg, extra)

@@ -12,12 +12,19 @@ import mujoco
 import numpy as np
 
 from robotics.policies.rl import ppo, repose_env as R
+from robotics.policies.rl.rotate_env import RotateEnv
 
 SHAPES = ("box", "cyl", "sph")
 
 
-def run(ck, adr, n, seed=0, record=0):
-    env = R.ReposeEnv(n, **ck.get("env", {}))
+def make_env(task, n, env_kw):
+    return RotateEnv(n, **env_kw) if task == "rotate" else R.ReposeEnv(n, **env_kw)
+
+
+def run(ck, adr, n, seed=0, record=0, task=None):
+    task0 = ck.get("task", "repose")
+    task = task or task0
+    env = make_env(task, n, ck.get("env", {}) if task == task0 else {})
     cfg = ck["cfg"]
     reset, step = jax.jit(jax.vmap(env.reset, in_axes=(0, None))), jax.jit(jax.vmap(env.step))
     pol = jax.jit(lambda o: ppo.policy_mean(ck["params"], ck["norm"], o, cfg["obs_clip"]))
@@ -37,7 +44,8 @@ def run(ck, adr, n, seed=0, record=0):
         out["hits"][live] += m["goal_hit"][live]
         end = (m["ep_end"] > 0) & live
         if record:  # an ended world's post-step state is already the next episode's reset
-            frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy()))
+            frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy(),
+                           np.array(s.info["goal_p"][:record]), np.array(s.info["goal_q"][:record])))
         for k, src in (("success", "success"), ("dropped", "dropped"), ("e_kp", "e_kp")):
             out[k][end] = m[src][end]
         done |= end
@@ -62,7 +70,7 @@ def render(env, first, frames, path, k, size=(320, 240)):
     cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [0.06, 0, 0.34], 0.34, 60, -35
     vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 20, (size[0] * min(k, 3), size[1] * ((k + 2) // 3)))
     last = [None] * k
-    for qpos, live in frames:
+    for qpos, live, goal_p, goal_q in frames:
         tiles = []
         for w in range(k):
             if live[w] or last[w] is None:
@@ -77,9 +85,9 @@ def render(env, first, frames, path, k, size=(320, 240)):
                 gid = m.geom(("obj_box", "obj_cyl", "obj_sph")[shape]).id
                 if r.scene.ngeom < r.scene.maxgeom:  # goal ghost
                     mat = np.zeros(9)
-                    mujoco.mju_quat2Mat(mat, first["goal_q"][w])
+                    mujoco.mju_quat2Mat(mat, goal_q[w])
                     mujoco.mjv_initGeom(r.scene.geoms[r.scene.ngeom], int(m.geom_type[gid]), m.geom_size[gid],
-                                        first["goal_p"][w], mat, np.array([0.2, 0.9, 0.3, 0.35], np.float32))
+                                        goal_p[w], mat, np.array([0.2, 0.9, 0.3, 0.35], np.float32))
                     r.scene.ngeom += 1
                 img = r.render().copy()
                 cv2.putText(img, f"{SHAPES[shape]} {np.round(1000 * sz).astype(int)}", (5, 18), 0, 0.5,
@@ -99,12 +107,14 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=512, help="worlds = evaluated episodes")
     p.add_argument("--video", action="store_true", help="mp4 of 6 worlds next to the checkpoint")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--task", choices=("repose", "rotate"), help="default: the checkpoint's task")
+    p.add_argument("--tag", default="", help="suffix of the output names")
     a = p.parse_args()
     ck = ppo.load(a.ckpt)
     adr = ck["adr"] if a.adr is None else a.adr
-    res, first, frames, env = run(ck, adr, a.n, a.seed, record=6 if a.video else 0)
+    res, first, frames, env = run(ck, adr, a.n, a.seed, record=6 if a.video else 0, task=a.task)
     print(json.dumps({k: round(float(v), 3) for k, v in res.items()}))
-    stem = os.path.splitext(a.ckpt)[0] + f"_adr{adr:g}"
+    stem = os.path.splitext(a.ckpt)[0] + f"_adr{adr:g}{a.tag}"
     json.dump({k: float(v) for k, v in res.items()}, open(stem + "_eval.json", "w"), indent=1)
     if a.video:
         render(env, first, frames, stem + ".mp4", 6)
