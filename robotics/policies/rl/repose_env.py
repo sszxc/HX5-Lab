@@ -227,6 +227,9 @@ class ReposeEnv(Env):
         q = jax.random.normal(rng, (4,))
         return q / jnp.linalg.norm(q)
 
+    def _goal_now(self, info, pw, qw):  # goal used this step (a downstream env may track the object)
+        return info["goal_p"], info["goal_q"]
+
     # ---- frames ----
     def _hand(self, p):
         return (p - self.o) @ self.R - P0
@@ -339,7 +342,8 @@ class ReposeEnv(Env):
 
         # reward (ADEPT): reach + keypoint goal term (gated by thumb + finger contact) + gate bonus
         pw, qw = data.qpos[20:23], data.qpos[23:27]
-        e_kp = self._e_kp(pw, qw, info["goal_p"], info["goal_q"])
+        goal_p, goal_q = self._goal_now(info, pw, qw)
+        e_kp = self._e_kp(pw, qw, goal_p, goal_q)
         tips_o = (data.site_xpos[self.tips] - pw) @ qmat(qw)
         d_h = jnp.maximum(surf_dist(info["shape"], info["size"], tips_o), 0.0).max()
         f = jnp.linalg.norm(data.sensordata.reshape(6, 3), axis=-1)
@@ -355,7 +359,7 @@ class ReposeEnv(Env):
         end = dropped | trunc
         reached = jnp.maximum(info["reached"], (e_kp < kn["tol"]).astype(jnp.float32))
         success = trunc & (e_kp < kn["tol"])
-        goal_p, goal_q, e_prev = info["goal_p"], info["goal_q"], e_kp
+        e_prev = e_kp
         if self.consecutive:  # progress (+-0.5 per step at 5 mm) + bonus, then a new goal from here
             hit = (e_kp < kn["tol"]) & ~dropped
             reward = reward + 100.0 * jnp.clip(info["e_prev"] - e_kp, -0.005, 0.005) + self.HIT_BONUS * hit

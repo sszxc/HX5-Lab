@@ -15,13 +15,13 @@ if __name__ == "__main__":
     p.add_argument("--out", default=str(output_path("rl/repose/pre")))
     p.add_argument("--restore", help="checkpoint .pkl to continue from (params, obs stats, ADR level, step)")
     p.add_argument("--init", help="checkpoint .pkl for weights + obs stats only (step 0, ADR 0): post-training")
-    p.add_argument("--task", choices=("repose", "rotate"), default="repose")
+    p.add_argument("--task", choices=("repose", "rotate", "stand"), default="repose")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--ppo", nargs="*", default=[], help="Config overrides key=value (see ppo.Config)")
     p.add_argument("--gate_goal", type=int, default=1, help="1: goal term gated by thumb + finger contact (ADEPT)")
     p.add_argument("--consecutive", type=int, default=0, help="1: progress + success bonus + new goal on success")
     p.add_argument("--min_ang", type=float, default=0.8, help="min goal rotation (rad); 0: uniform up to ADR max")
-    p.add_argument("--g_curriculum", type=int, default=0, help="rotate: 1 = gravity 0 -> g over ADR 0-20")
+    p.add_argument("--g_curriculum", type=int, default=0, help="rotate / stand: 1 = gravity 0 -> g over ADR 0-20")
     a = p.parse_args()
     cfg = ppo.Config(steps=a.steps, envs=a.envs, seed=a.seed)
     types = {f.name: f.type for f in dataclasses.fields(ppo.Config)}
@@ -36,8 +36,9 @@ if __name__ == "__main__":
         log.write(line + "\n")
         log.flush()
 
-    env_kw = (dict(g_curriculum=bool(a.g_curriculum)) if a.task == "rotate" else
-              dict(gate_goal=bool(a.gate_goal), consecutive=bool(a.consecutive), min_ang=a.min_ang))
+    env_kw = {"rotate": dict(g_curriculum=bool(a.g_curriculum)),
+              "stand": dict(g_curriculum=bool(a.g_curriculum), student=True)}.get(
+        a.task, dict(gate_goal=bool(a.gate_goal), consecutive=bool(a.consecutive), min_ang=a.min_ang))
     log_fn(f"config {dataclasses.asdict(cfg)} task {a.task} env {env_kw} init {a.init} restore {a.restore}")
     ppo.train(make_env(a.task, a.envs, env_kw), cfg, a.out, restore=a.restore, init=a.init, log_fn=log_fn,
               extra={"env": env_kw, "task": a.task})

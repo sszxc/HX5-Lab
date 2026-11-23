@@ -13,12 +13,13 @@ import numpy as np
 
 from robotics.policies.rl import ppo, repose_env as R
 from robotics.policies.rl.rotate_env import RotateEnv
+from robotics.policies.rl.stand_env import StandEnv
 
 SHAPES = ("box", "cyl", "sph")
 
 
 def make_env(task, n, env_kw):
-    return RotateEnv(n, **env_kw) if task == "rotate" else R.ReposeEnv(n, **env_kw)
+    return {"rotate": RotateEnv, "stand": StandEnv}.get(task, R.ReposeEnv)(n, **env_kw)
 
 
 def run(ck, adr, n, seed=0, record=0, task=None):
@@ -107,7 +108,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=512, help="worlds = evaluated episodes")
     p.add_argument("--video", action="store_true", help="mp4 of 6 worlds next to the checkpoint")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--task", choices=("repose", "rotate"), help="default: the checkpoint's task")
+    p.add_argument("--task", choices=("repose", "rotate", "stand"), help="default: the checkpoint's task")
     p.add_argument("--tag", default="", help="suffix of the output names")
     a = p.parse_args()
     ck = ppo.load(a.ckpt)
