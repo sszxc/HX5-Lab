@@ -771,16 +771,27 @@ Design (same for both tasks; user chose A then B, local GPU only):
   | scratch, full gravity | 2 | 0.99 / 0.99 / 1.00 / 0.99 | 42M | 0 |
   | scratch, full gravity | 0, 3 | 0 / 0 / 0.99, 0.88 / 0.99 | 143M, 214M | 0.4% |
   | scratch, full gravity | 1 | 0 / 0 / 0 / 0 (L 20: 1.00; steady 22.7 mm error) | never (L 44) | 0 |
-- B reading: here the prior is a clear sample-efficiency and reliability win: all 4 FT seeds (and both ADEPT seeds,
-  ~0.9) solve it by 50M; scratch solves it by 50M in 1 / 4 seeds, by 300M in 3 / 4. Final success saturates (~0.98–
-  0.99) for every arm that solves it. ADEPT's conservative LR is enough here (small change from the BC student) and
+  | scratch, g curriculum (s1–3: 200M) | 0–3 | 0.98–1.00 / 0.97–1.00 / 0.99–1.00 / 1.00 (s0) | 37–43M | ≤ 1% |
+- B reading: against full-gravity scratch the prior looked like a big win (all 4 FT seeds by 50M vs 1 / 4 scratch),
+  but scratch with the gravity curriculum (the pretraining recipe: the cuboid floats at g ≈ 0 and is easy to turn
+  upright) solves B as fast and as reliably as FT: 4 / 4 seeds at ADR 50 by 37–43M, ≥ 0.97 at 50M. The best scratch
+  setting is task dependent (A: the curriculum blocks scratch; B: it makes scratch as good as FT). Final success
+  saturates (~0.98–1.00) for every arm. ADEPT's conservative LR is enough here (small change from the BC student) and
   matches FT by 200M; naive FT never collapsed. Two stances: lifted 5 mm by the fingers (e_kp ~1–3 mm, palm contact
   ~0.1) or resting on the palm (e_kp ~4.4 mm, palm ~0.4–0.7; ADEPT, FT s2 / s3).
 - B checks: penetration at the prior's level (median 0.3–0.6 mm, max ≤ 3.6 mm); joint speed mean 0.38 (FT) / 0.42
   (ADEPT) / 0.59 (scratch) rad/s, > 1 rad/s on 12–21% of joint-steps: a quick flip, then a static hold, much
   slower than A.
-- Overall (hand only, sim, no physics DR): the reposing prior did transfer: naive FT from it was the most reliable arm
-  on both tasks (8 / 8 seeds), and on B it cut the steps to solve by ~3–6× for 3 of 4 scratch seeds. It did not raise
-  peak performance: on A, lucky scratch seeds found a faster gait than FT ever reached (FT keeps the prior's
-  slower grasp). ADEPT's conservative post-training was never needed (naive FT did not forget) and cost speed on A.
-  Caveats: one pretraining run, simple in-distribution tasks, physics DR off, eval noise ±0.05 (A), 2–4 seeds.
+- Overall (hand only, sim, no physics DR; 2026-11-23):
+  - Scratch is very seed and setup dependent (A full gravity: 3 / 4 fast, 1 / 4 stuck 200M; A curriculum 0 / 2;
+    B full gravity 42M–never; B curriculum 4 / 4 fast). From the prior, FT is reproducible on both tasks with one fixed
+    setting (8 / 8 seeds, tight spread).
+  - The prior did not raise mean or peak performance on these simple in-distribution tasks: A mean FT 12.7 vs scratch
+    12.1 (lucky scratch seeds reach 16–19; FT keeps the prior's slower grasp); B equal to well-set-up scratch. Its value
+    here is reliability and not having to find the right scratch setup per task. Pretraining cost ~10× one downstream
+    run, so for one or two simple tasks extra scratch seeds are cheaper.
+  - ADEPT post-training: naive FT never forgot the prior, so the conservative LR / clip only cost speed (A 3.2 vs 12.7
+    at 300M; B 0.89 vs 0.98 at 50M). The critic warm-up was not isolated (ADEPT vs FT differ in warm-up + LR + clip).
+  - Not tested: hard tasks scratch cannot solve (ADEPT's claim; e.g. pen / Rubik), physics DR, real hand.
+  - Caveats: one pretraining run, eval noise ±0.05 (A), 2–4 seeds per arm. A's reward paid for speed without limit:
+    gaits ran at the action limit (future continuous tasks: target / capped rate, then reward robustness).
