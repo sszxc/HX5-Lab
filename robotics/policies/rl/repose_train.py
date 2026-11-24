@@ -1,4 +1,4 @@
-"""Hand-only reposing pretraining (ADEPT-style) with the compact PPO + ADR.
+"""Reposing pretraining (ADEPT-style; hand only, or --task arm: UR5 + HX5) and downstream tasks with the compact PPO + ADR.
 Example: python -m robotics.policies.rl.repose_train --steps 2_000_000_000 --envs 4096 --out out/rl/repose/pre"""
 import argparse
 import dataclasses
@@ -15,7 +15,7 @@ if __name__ == "__main__":
     p.add_argument("--out", default=str(output_path("rl/repose/pre")))
     p.add_argument("--restore", help="checkpoint .pkl to continue from (params, obs stats, ADR level, step)")
     p.add_argument("--init", help="checkpoint .pkl for weights + obs stats only (step 0, ADR 0): post-training")
-    p.add_argument("--task", choices=("repose", "rotate", "stand"), default="repose")
+    p.add_argument("--task", choices=("repose", "rotate", "stand", "arm"), default="repose")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--ppo", nargs="*", default=[], help="Config overrides key=value (see ppo.Config)")
     p.add_argument("--gate_goal", type=int, default=1, help="1: goal term gated by thumb + finger contact (ADEPT)")
@@ -37,7 +37,7 @@ if __name__ == "__main__":
         log.flush()
 
     env_kw = {"rotate": dict(g_curriculum=bool(a.g_curriculum)),
-              "stand": dict(g_curriculum=bool(a.g_curriculum), student=True)}.get(
+              "stand": dict(g_curriculum=bool(a.g_curriculum), student=True), "arm": {}}.get(
         a.task, dict(gate_goal=bool(a.gate_goal), consecutive=bool(a.consecutive), min_ang=a.min_ang))
     log_fn(f"config {dataclasses.asdict(cfg)} task {a.task} env {env_kw} init {a.init} restore {a.restore}")
     ppo.train(make_env(a.task, a.envs, env_kw), cfg, a.out, restore=a.restore, init=a.init, log_fn=log_fn,

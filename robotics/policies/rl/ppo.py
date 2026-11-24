@@ -107,6 +107,11 @@ def load(path):
         return pickle.load(f)
 
 
+LOGGED = {"reward", "ends", "hits", "tries", "success", "reached", "drop", "e_kp", "gate", "thumb", "nfing", "loss_a",
+          "loss_c", "kl", "lr", "std", "skipped"}
+KNOWN = {"ep_end", "success", "reached", "dropped", "e_kp", "gate", "thumb", "nfing", "trunc", "goal_hit", "goal_try"}
+
+
 def train(env, cfg, out, restore=None, init=None, log_fn=print, extra=None):
     """Runs PPO until cfg.steps env steps (counting from a restored checkpoint's step); checkpoints to
     out/latest.pkl and out/step_<M>M.pkl. init: weights + obs stats only (new task: step 0, ADR 0).
@@ -222,17 +227,20 @@ def train(env, cfg, out, restore=None, init=None, log_fn=print, extra=None):
                 "reached": m["reached"].sum() / jnp.maximum(ends, 1), "drop": m["dropped"].sum() / jnp.maximum(ends, 1),
                 "e_kp": m["e_kp"].mean(), "gate": m["gate"].mean(), "thumb": m["thumb"].mean(),
                 "nfing": m["nfing"].mean(), "loss_a": la.mean(), "loss_c": lc.mean(), "kl": kl.mean(), "lr": lr,
-                "std": jnp.exp(params["log_std"]).mean(), "skipped": 1.0 - ok}
+                "std": jnp.exp(params["log_std"]).mean(), "skipped": 1.0 - ok,
+                **{k: m[k].sum() / jnp.maximum(ends, 1) if k.startswith("ep_") else m[k].mean()
+                   for k in m if k not in KNOWN}}  # env metrics: ep_* per ended episode, others per step
         return params, opt_a, opt_c, stats, st, key, lr, info
 
     env_state = set_adr(env_state, adr)
     lr, it, step, win, bad = jnp.array(cfg.actor_lr), 0, step0, [], 0
     hist = open(os.path.join(out, "history.jsonl"), "a")
-    t0, s0 = time.time(), step
+    t0, s0, extras = time.time(), step, None
     while step < cfg.steps:
         params, opt_a, opt_c, stats, env_state, key, lr, info = iteration(params, opt_a, opt_c, stats, env_state,
                                                                           key, lr, jnp.array(it >= cfg.critic_warmup))
         info = {k: float(v) for k, v in info.items()}
+        extras = extras or [k for k in info if k not in KNOWN | LOGGED]
         it, step = it + 1, step + N * T
         win = (win + [(info["hits"], info["tries"])])[-cfg.adr_window:]
         goal = sum(h for h, _ in win) / max(sum(t for _, t in win), 1)
@@ -249,7 +257,8 @@ def train(env, cfg, out, restore=None, init=None, log_fn=print, extra=None):
                    f"succ {info['success']:.2f} reach {info['reached']:.2f} drop {info['drop']:.2f}  "
                    f"e_kp {1000 * info['e_kp']:5.1f}mm gate {info['gate']:.2f} thumb {info['thumb']:.2f} "
                    f"nf {info['nfing']:.2f}  kl {info['kl']:.4f} lr {info['lr']:.1e} std {info['std']:.2f} "
-                   f"vl {info['loss_c']:.3f}  {info['sps']:,.0f} sps" + ("  SKIPPED (non-finite)" if info["skipped"] else ""))
+                   f"vl {info['loss_c']:.3f}  {info['sps']:,.0f} sps" + "".join(f" {k} {info[k]:.3f}" for k in extras)
+                   + ("  SKIPPED (non-finite)" if info["skipped"] else ""))
         bad = bad + 1 if info["skipped"] else 0
         if bad >= 20:
             log_fn(f"STOP: {bad} non-finite updates in a row at step {step / 1e6:.1f}M")

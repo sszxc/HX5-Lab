@@ -11,7 +11,8 @@ import jax
 import mujoco
 import numpy as np
 
-from robotics.policies.rl import ppo, repose_env as R
+from robotics.policies.rl import arm_repose_env as AR, ppo, repose_env as R
+from robotics.policies.rl.arm_repose_env import ArmReposeEnv
 from robotics.policies.rl.rotate_env import RotateEnv
 from robotics.policies.rl.stand_env import StandEnv
 
@@ -19,7 +20,7 @@ SHAPES = ("box", "cyl", "sph")
 
 
 def make_env(task, n, env_kw):
-    return {"rotate": RotateEnv, "stand": StandEnv}.get(task, R.ReposeEnv)(n, **env_kw)
+    return {"rotate": RotateEnv, "stand": StandEnv, "arm": ArmReposeEnv}.get(task, R.ReposeEnv)(n, **env_kw)
 
 
 def run(ck, adr, n, seed=0, record=0, task=None):
@@ -32,13 +33,13 @@ def run(ck, adr, n, seed=0, record=0, task=None):
     s = reset(jax.random.split(jax.random.PRNGKey(seed), n), float(adr))
     first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q")}
     done = np.zeros(n, bool)
-    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits")}
+    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits", "ep_crash")}
     contact = np.zeros((n, 6))
     frames = []
     for t in range(R.EP_LEN):
         s = step(s, pol(s.obs))
         m = jax.tree.map(np.array, s.metrics)
-        f = np.linalg.norm(np.array(s.pipeline_state.sensordata).reshape(n, 6, 3), axis=-1) > R.GATE_N
+        f = np.linalg.norm(np.array(s.pipeline_state.sensordata).reshape(n, -1, 3)[:, :6], axis=-1) > R.GATE_N
         live = ~done
         contact[live] += f[live]
         out["len"][live] += 1
@@ -47,11 +48,13 @@ def run(ck, adr, n, seed=0, record=0, task=None):
         if record:  # an ended world's post-step state is already the next episode's reset
             frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy(),
                            np.array(s.info["goal_p"][:record]), np.array(s.info["goal_q"][:record])))
-        for k, src in (("success", "success"), ("dropped", "dropped"), ("e_kp", "e_kp")):
-            out[k][end] = m[src][end]
+        for k in ("success", "dropped", "e_kp", "ep_crash"):
+            if k in m:
+                out[k][end] = m[k][end]
         done |= end
     res = {"adr": adr, "n": n, "success": out["success"].mean(), "drop": out["dropped"].mean(),
-           "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean(), "goal_hits": out["hits"].mean()}
+           "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean(), "goal_hits": out["hits"].mean(),
+           "crash": out["ep_crash"].mean()}
     for i, name in enumerate(SHAPES):
         sel = first["shape"] == i
         res[f"success_{name}"] = out["success"][sel].mean() if sel.any() else float("nan")
@@ -62,13 +65,16 @@ def run(ck, adr, n, seed=0, record=0, task=None):
 
 def render(env, first, frames, path, k, size=(320, 240)):
     """Tile k worlds' first episodes into one mp4 (one frame per control step, 20 fps)."""
-    m = R.build_model()[0]  # own copy (geom sizes are edited per world); goal ghost drawn as an extra mjvGeom
+    arm = isinstance(env, ArmReposeEnv)  # own model copy (geom sizes are edited per world); goal ghost = extra mjvGeom
+    m = AR.build_model() if arm else R.build_model()[0]
+    m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_MIDPHASE
     d = mujoco.MjData(m)
     r = mujoco.Renderer(m, size[1], size[0])
     opt = mujoco.MjvOption()
-    opt.geomgroup[:] = [1, 1, 1, 1, 0, 0]
+    opt.geomgroup[:] = [1, 1, 1, 0 if arm else 1, 0, 0]  # arm: hide collision hulls / table box (group 3)
     cam = mujoco.MjvCamera()
-    cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [0.06, 0, 0.34], 0.34, 60, -35
+    cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = (
+        (AR.W0 + [0, 0, 0.12], 0.9, 120, -30) if arm else ([0.06, 0, 0.34], 0.34, 60, -35))
     vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 20, (size[0] * min(k, 3), size[1] * ((k + 2) // 3)))
     last = [None] * k
     for qpos, live, goal_p, goal_q in frames:
@@ -79,6 +85,7 @@ def render(env, first, frames, path, k, size=(320, 240)):
                 for i, g in enumerate(("obj_box", "obj_cyl", "obj_sph")):
                     gid = m.geom(g).id
                     m.geom_size[gid] = [sz, [sz[0], sz[2], 0], [sz[0], 0, 0]][i] if i == shape else 1e-4
+                    m.geom_rbound[gid] = np.linalg.norm(sz) if i == shape else 2e-4
                     m.geom_rgba[gid] = [0.85, 0.65, 0.4, 1] if i == shape else [0, 0, 0, 0]
                 d.qpos[:] = qpos[w]
                 mujoco.mj_forward(m, d)
@@ -108,7 +115,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=512, help="worlds = evaluated episodes")
     p.add_argument("--video", action="store_true", help="mp4 of 6 worlds next to the checkpoint")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--task", choices=("repose", "rotate", "stand"), help="default: the checkpoint's task")
+    p.add_argument("--task", choices=("repose", "rotate", "stand", "arm"), help="default: the checkpoint's task")
     p.add_argument("--tag", default="", help="suffix of the output names")
     a = p.parse_args()
     ck = ppo.load(a.ckpt)

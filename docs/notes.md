@@ -795,3 +795,67 @@ Design (same for both tasks; user chose A then B, local GPU only):
   - Not tested: hard tasks scratch cannot solve (ADEPT's claim; e.g. pen / Rubik), physics DR, real hand.
   - Caveats: one pretraining run, eval noise ±0.05 (A), 2–4 seeds per arm. A's reward paid for speed without limit:
     gaits ran at the action limit (future continuous tasks: target / capped rate, then reward robustness).
+
+## ADEPT-style arm + hand reposing pretraining (2026-11-24; `arm_repose_env.py`)
+Scope (user, 2026-11-24): pretraining only (downstream later), ADEPT's full task (object on the table → grasp, lift,
+reorient, transport to a 6D goal in the air) with the hand starting near the object, local GPU, arm joint speed
+≤ 0.6 rad/s, wrist_3 within home ± π (hand cables). ADEPT paper reference: reward as hand-only, 16 primitives
+(scale 0.5–1 by ADR), 4 s episodes at 60 Hz, joint-space geometric fabric (Δq ≤ 0.1 rad/step, acceleration caps,
+31 collision spheres), ADR (gravity, scale, fabric damping, goal sharpness), PBT 16 × 8B steps per member. The paper
+does not state the table / spawn / goal regions, the start pose or the termination rules.
+
+### Table height (assumed 0.71 m, to be measured)
+- `lab_scene` = ros2_ur xacro: base_link at z 1.0, table top 0.61 (0.39 m below base_link). The arm kinematics are
+  calibrated; the table box is a fixture entered by hand (the xacro camera pose is also uncalibrated).
+- FK of recorded real joint states (ros2_ur lerobot sets) with that model: the hand never goes below z 0.72. Red-block
+  pinch (29 eps): lowest fingertip 0.734–0.749 at the grasp, while the wrist camera shows the fingertips ~1–2 cm above
+  the table next to a ~3 cm block; cap twist (15 eps, bottle 140 + cap 25 mm): 0.836–0.866 → table ≈ 0.69–0.70;
+  blue cup 0.768–0.809. With 0.61 the fingers would be 12–14 cm above the table at a pinch. The 11-23 camera fit gave
+  ~0.72. With 0.71 the arm links of the real recordings clear the table by ≥ 3.1 cm (wrist_1, red block), ≥ 5.3 cm
+  (forearm).
+- If confirmed, ros2_ur's table collision box is ~10 cm below the real table (its collision checks do not protect the hand).
+- Palm-down reachability (palm centre 10 cm above the table, 8 finger yaws, no workcell contact): table 0.61 → only a
+  strip near the robot (y −0.4 to −0.6, 1–4 yaws); 0.71 → x −0.35 to 0.45, y −0.8 to −0.4, 4–8 yaws at the centre.
+
+### Env (`arm_repose_env.py`, MuJoCo Warp, 26 DoF)
+- Scene: `lab_scene` + table at `TABLE_Z` 0.71; RL thumb yaw range (−1.57, not the real −3.14); a 4 × 4 × 3 cm
+  collision box for the wrist ELP camera. Contacts: object–robot, object–workcell, robot–workcell (table, stand, wall)
+  + the hand self pairs; no arm self-collision; camera rig and floor off. Arm big-joint servo damping kv 400 → 100
+  (lag 0.12 → 0.027 rad at 0.6 rad/s; wrists 0.027 rad).
+- Object: repose_env primitives (box 20–32 mm half extents, 35% elongated up to 70 mm; cylinder r 18–32 mm, half
+  length 18–65 mm; sphere r 20–32 mm; 300–700 kg/m³; includes the 50 mm cube and the 50 × 50 × 135 cuboid), lying on
+  a random face (6 axis rotations) with random yaw in a 30 × 25 cm rectangle (x −0.05 to 0.25, y −0.725 to −0.475).
+- Start: arm from a bank of 256 IK configs (palm down, tilt ≤ 0.25 rad, palm centre 12–18 cm above the rectangle
+  ± 5 cm, fingers within 60° of world −y, elbow-up branch near `LAB_HOME`, robot ≥ 3 cm from the table) + 0.02 rad
+  noise; open hand. The hand is not placed over the object (reach is part of the task).
+- Goal: object centre 10–25 cm above a random point of the rectangle; orientation = start rotated by a random angle
+  ≤ ADR max (0.4 → π over L 0–30). Single goal per episode, 10 s (200 steps at 20 Hz). Success = final keypoint error
+  < tol (40 → 20 mm). No goal is solved at reset (≥ 10 cm away).
+- Reward: ADEPT form as hand-only (reach exp(−10·d_h) + 5·exp(−α·e_kp)·gate + 0.01·gate − 0.001|a|²) − hand-table
+  penalty 0.02·(F − 5 N), capped at 1. Episode ends (terminal) when an arm link (shoulder … hand mount, incl. the
+  wrist camera) touches the workcell (`ep_crash`) or the object leaves the table (below the top − 3 cm, > 45 cm from
+  the rectangle centre, or > 60 cm above).
+- Action 26-dim: hand as hand-only (0.15 rad/step targets, windup 0.3, ramp); arm through `arm_filter` (velocity
+  a · 0.6 rad/s, commanded-velocity change ≤ 4 rad/s² · dt, target within 0.1 rad of the measured joints, joint limits
+  = home ± (1.5, 1.6, 1.4, 2, 2, π), elbow ≤ π), linear ramp over the 50 ms step (like servoJ streaming). The same
+  function runs with numpy for the real arm.
+- Obs: actor 217 (arm q / q̇ / target, hand q / q̇ / target / current proxy, last action, palm position + normal +
+  finger axis, fingertips, noisy object pose + keypoints, goal, goal − object keypoints, shape, size, gravity scale;
+  positions relative to the rectangle centre on the table); critic 239 (+ object velocity, contact forces incl.
+  hand-table and arm-workcell, DR summary, ADR level, time). Physics DR (hand) and action delay as hand-only, L 25–50.
+- Warp buffers: 48 contacts, 24 CCD, 300 constraint rows per world (random actions: ~3.5 contacts, ≤ 62 rows; 800
+  rows ran the 16 GB GPU out of memory at 2048 worlds).
+
+### P0 checks
+- Throughput (2048 worlds, laptop 4090): env alone 44.7k steps/s; PPO training ~68k steps/s (≈ 4 h per 1B steps).
+- Random actions (std 0.3): before the 3 cm start clearance most episodes ended in a crash (wrist_1 on the table:
+  IK starts had wrist_1 0–2 cm above it); with it 1728 / 2753 episode ends are crashes (mostly wrist_1), the rest drops /
+  timeouts. Palm-down grasps of low objects put wrist_1 close to the table: the fingers must reach ~10 cm below the
+  palm (real red-block grasps: palm centre 15–18 cm above the table).
+- Lift feasibility: a scripted "palm onto the object top" grasp is infeasible (wrist_1 into the table); not pursued
+  further. This hand model lifted objects 15 cm in sim in task #1 and the real robot did these pinches; lifting at full
+  gravity is checked by RL (`lift` at ADR ≥ 20).
+- Smoke run (`out/rl/arm/smoke_s0`, 30M steps, ~7.5 min, still ADR 0 = zero gravity): training success 0.02 → 0.28,
+  gate 0.79, lift 0.78, crash 0.03/ep. Eval (512 eps, ADR 0): success 0.375 (box 0.45 / cyl 0.31 / sph 0.28), drop 0.03,
+  crash 0.02, e_kp 50 mm. Video: the hand descends, wraps the object (thumb 0.79) and carries it to the goal; no
+  table-pushing exploit seen. Zero gravity makes lifting trivial, so the real check is past ADR 20.
