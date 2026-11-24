@@ -871,3 +871,9 @@ does not state the table / spawn / goal regions, the start pose or the terminati
   seed-0 policy, ADR 20: early crashes 8 → 1 / 1024, all crashes 69 → 66 (the rest are mid-episode, mostly wrist_1).
 - Seed 1: ADR 27 at 200M, training success 0.34–0.39, lift 0.74, crash 0.06–0.09/ep; mean hand-table force rises with
   ADR (1.1 → 3.7 N; penalty starts at 5 N).
+- Seed 2: ADR 28 at 200M, training success 0.34–0.41, lift 0.73, crash 0.04–0.06/ep, table force up to ~5 N.
+- Gate passed 3/3: every seed grasps and lifts at full gravity (lift ≥ 0.73 past ADR 20) and climbs ADR at the same
+  rate (ADR ~7 at 50M, 14–15 at 77M, 21–28 at 200M); training success hovers at the 0.4 level-up threshold.
+
+### P2 (`out/rl/arm/pre`, seed 0, 4B steps, fixed start bank)
+- `--ppo save_every=1500` (one checkpoint per ~100M steps).
