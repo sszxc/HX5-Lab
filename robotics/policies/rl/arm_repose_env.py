@@ -28,6 +28,7 @@ ARM_KV = 100.0                                 # big-joint servo damping (lab mo
 HAND_SCALE, HAND_WIND = 0.15, 0.3
 TABLE_F = 5.0                                  # hand-table force (N) where the penalty starts
 START_CLEAR = 0.03                             # start configs: robot >= 3 cm above the table (real grasps: wrist_1 >= 3.1 cm)
+STAND_CLEAR = 0.02                             # and >= 2 cm from stand / wall (shoulder_link sits 2.4 cm from the stand)
 ARM_BODIES = ("shoulder_link", "upper_arm_link", "forearm_link", "wrist_1_link", "wrist_2_link", "wrist_3_link",
               "hand_mount")
 ENV_GEOMS = ("table", "stand", "wall")
@@ -93,7 +94,7 @@ def build_model(sim_dt=0.005):
 
 def start_bank(m, n=256, seed=0):
     """Arm start configs (CPU IK): palm down (tilt <= 0.25 rad), palm centre 12-18 cm above a point of the spawn
-    rectangle (+-5 cm), fingers within 60 deg of world -y, robot >= START_CLEAR from the table, no workcell contact."""
+    rectangle (+-5 cm), fingers within 60 deg of world -y, robot >= START_CLEAR from the table and STAND_CLEAR from stand / wall."""
     d = mujoco.MjData(m)
     site, hb = m.site("palm_center").id, m.body("hand_base").id
     envg = {m.geom(k).id for k in ENV_GEOMS}
@@ -116,8 +117,8 @@ def start_bank(m, n=256, seed=0):
         return None
 
     tab = m.geom("table").id
-    margin0 = m.geom_margin[tab]
-    m.geom_margin[tab] = START_CLEAR  # contacts within START_CLEAR of the table show up in d.contact
+    margin0 = m.geom_margin.copy()
+    m.geom_margin[list(envg)] = START_CLEAR  # near-contacts with the workcell show up in d.contact
     for _ in range(50 * n):
         if len(out) == n:
             break
@@ -135,11 +136,11 @@ def start_bank(m, n=256, seed=0):
             d.qpos[:NA], d.qpos[NA:NA + NH] = q, 0.0
             d.qpos[obj_adr:obj_adr + 3] = [0, 0, -1]  # object out of the way
             mujoco.mj_forward(m, d)
-            if not any(c.dist < (START_CLEAR if tab in (c.geom1, c.geom2) else 0.0) and (c.geom1 in envg or c.geom2 in envg)
+            if not any(c.dist < (START_CLEAR if tab in (c.geom1, c.geom2) else STAND_CLEAR) and (c.geom1 in envg or c.geom2 in envg)
                        for c in d.contact[:d.ncon]):
                 out.append((q, p))
                 break
-    m.geom_margin[tab] = margin0
+    m.geom_margin[:] = margin0
     assert len(out) == n, f"start bank: only {len(out)} configs"
     return np.array([q for q, _ in out])
 

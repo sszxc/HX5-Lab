@@ -859,3 +859,15 @@ does not state the table / spawn / goal regions, the start pose or the terminati
   gate 0.79, lift 0.78, crash 0.03/ep. Eval (512 eps, ADR 0): success 0.375 (box 0.45 / cyl 0.31 / sph 0.28), drop 0.03,
   crash 0.02, e_kp 50 mm. Video: the hand descends, wraps the object (thumb 0.79) and carries it to the goal; no
   table-pushing exploit seen. Zero gravity makes lifting trivial, so the real check is past ADR 20.
+
+### P1 (3 seeds x 200M, `out/rl/arm/p1_s*`)
+- Seed 0: ADR 21 at 200M (full gravity from ADR 20), training success 0.43, lift 0.75, crash 0.07/ep, KL ~0.13 (as in
+  hand-only pre4). Eval (1024 eps): ADR 0 success 0.58 / drop 0.09 / crash 0.05; ADR 20 success 0.44 (box 0.46 / cyl
+  0.40 / sph 0.46), drop 0.03, crash 0.07, e_kp 36 mm. Video at ADR 20: objects held in the air at the goal; one world
+  ends with the hand flat on the table next to the object.
+- Crashes at ADR 20: wrist_1 58%, forearm 29%, wrist_2 13%, median force ~120 N; ~1% of episodes crash in the first
+  5 steps. Cause: a few start-bank configs fold the wrist back and pass 0–4 mm from the stand, and the 0.02 rad reset
+  noise pushes them into it (bank only rejected penetration). Fixed after P1 (`STAND_CLEAR` 2 cm to stand / wall):
+  seed-0 policy, ADR 20: early crashes 8 → 1 / 1024, all crashes 69 → 66 (the rest are mid-episode, mostly wrist_1).
+- Seed 1: ADR 27 at 200M, training success 0.34–0.39, lift 0.74, crash 0.06–0.09/ep; mean hand-table force rises with
+  ADR (1.1 → 3.7 N; penalty starts at 5 N).
