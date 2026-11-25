@@ -883,3 +883,5 @@ does not state the table / spawn / goal regions, the start pose or the terminati
 - Eval (1024 eps), 196M → 872M: ADR 20 success 0.47 → 0.48 (drop 0.04 → 0.09, crash 0.05 → 0.07); ADR 30 success
   0.29 → 0.35 (drop 0.05 → 0.10). Video at ADR 30: the wrist reorients for large goal rotations; failures are
   knocked-away objects with the hand then resting flat on the table (the table-force rise).
+- 1.55B: ADR 35 (31 at 980M, 33 for 1.18–1.47B); KL back to 0.17–0.2, crash 0.05–0.09, drop 0.07–0.12, table force
+  ~4.5 N. Eval: ADR 30 success 0.39 (196M 0.29, 872M 0.35), drop 0.09, crash 0.04; ADR 35 success 0.39.
