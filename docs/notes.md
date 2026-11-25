@@ -877,3 +877,9 @@ does not state the table / spawn / goal regions, the start pose or the terminati
 
 ### P2 (`out/rl/arm/pre`, seed 0, 4B steps, fixed start bank)
 - `--ppo save_every=1500` (one checkpoint per ~100M steps).
+- ADR pace: 15 at 100M, 20 at 157M, 25 at 213M (P1 pace), then slow: 27 at 294M, 28 at 590–785M, 30 at 872M.
+  Over 300–870M: training success 0.35–0.40, lift 0.79 → 0.70, crash 0.05–0.11/ep, table force 3–5 N, KL 0.13 → 0.2–0.26
+  (fixed LR 3e-4; hand-only pre4 was 0.1–0.16). Hand-only pre4 also sat at ADR 25 for 1.5B steps.
+- Eval (1024 eps), 196M → 872M: ADR 20 success 0.47 → 0.48 (drop 0.04 → 0.09, crash 0.05 → 0.07); ADR 30 success
+  0.29 → 0.35 (drop 0.05 → 0.10). Video at ADR 30: the wrist reorients for large goal rotations; failures are
+  knocked-away objects with the hand then resting flat on the table (the table-force rise).
