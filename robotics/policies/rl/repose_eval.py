@@ -12,6 +12,7 @@ import mujoco
 import numpy as np
 
 from robotics.policies.rl import arm_repose_env as AR, ppo, repose_env as R
+from robotics.policies.rl.arm_insert_env import ArmInsertEnv, frame_geoms
 from robotics.policies.rl.arm_repose_env import ArmReposeEnv
 from robotics.policies.rl.rotate_env import RotateEnv
 from robotics.policies.rl.stand_env import StandEnv
@@ -20,7 +21,8 @@ SHAPES = ("box", "cyl", "sph")
 
 
 def make_env(task, n, env_kw):
-    return {"rotate": RotateEnv, "stand": StandEnv, "arm": ArmReposeEnv}.get(task, R.ReposeEnv)(n, **env_kw)
+    return {"rotate": RotateEnv, "stand": StandEnv, "arm": ArmReposeEnv, "insert": ArmInsertEnv}.get(
+        task, R.ReposeEnv)(n, **env_kw)
 
 
 def run(ck, adr, n, seed=0, record=0, task=None):
@@ -31,12 +33,13 @@ def run(ck, adr, n, seed=0, record=0, task=None):
     reset, step = jax.jit(jax.vmap(env.reset, in_axes=(0, None))), jax.jit(jax.vmap(env.step))
     pol = jax.jit(lambda o: ppo.policy_mean(ck["params"], ck["norm"], o, cfg["obs_clip"]))
     s = reset(jax.random.split(jax.random.PRNGKey(seed), n), float(adr))
-    first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q")}
+    first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q", "clr") if k in s.info}
     done = np.zeros(n, bool)
-    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits", "ep_crash")}
+    eps = [k for k in s.metrics if k.startswith("ep_") and k != "ep_end"]
+    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits", *eps)}
     contact = np.zeros((n, 6))
     frames = []
-    for t in range(R.EP_LEN):
+    for t in range(getattr(env, "EP", R.EP_LEN)):
         s = step(s, pol(s.obs))
         m = jax.tree.map(np.array, s.metrics)
         f = np.linalg.norm(np.array(s.pipeline_state.sensordata).reshape(n, -1, 3)[:, :6], axis=-1) > R.GATE_N
@@ -48,13 +51,12 @@ def run(ck, adr, n, seed=0, record=0, task=None):
         if record:  # an ended world's post-step state is already the next episode's reset
             frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy(),
                            np.array(s.info["goal_p"][:record]), np.array(s.info["goal_q"][:record])))
-        for k in ("success", "dropped", "e_kp", "ep_crash"):
-            if k in m:
-                out[k][end] = m[k][end]
+        for k in ("success", "dropped", "e_kp", *eps):
+            out[k][end] = m[k][end]
         done |= end
     res = {"adr": adr, "n": n, "success": out["success"].mean(), "drop": out["dropped"].mean(),
            "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean(), "goal_hits": out["hits"].mean(),
-           "crash": out["ep_crash"].mean()}
+           **{k[3:]: out[k].mean() for k in eps}}
     for i, name in enumerate(SHAPES):
         sel = first["shape"] == i
         res[f"success_{name}"] = out["success"][sel].mean() if sel.any() else float("nan")
@@ -66,7 +68,11 @@ def run(ck, adr, n, seed=0, record=0, task=None):
 def render(env, first, frames, path, k, size=(320, 240)):
     """Tile k worlds' first episodes into one mp4 (one frame per control step, 20 fps)."""
     arm = isinstance(env, ArmReposeEnv)  # own model copy (geom sizes are edited per world); goal ghost = extra mjvGeom
-    m = AR.build_model() if arm else R.build_model()[0]
+    m = AR.build_model(frame=env.FRAME) if arm else R.build_model()[0]
+    if arm and env.FRAME:  # frame walls at the evaluated clearance
+        fg = [m.geom(f"frame_{i}").id for i in range(4)]
+        m.geom_pos[fg], m.geom_size[fg] = frame_geoms(np, first["clr"][0])
+        m.geom_rbound[fg] = np.linalg.norm(m.geom_size[fg], axis=-1)
     m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_MIDPHASE
     d = mujoco.MjData(m)
     r = mujoco.Renderer(m, size[1], size[0])
@@ -115,7 +121,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=512, help="worlds = evaluated episodes")
     p.add_argument("--video", action="store_true", help="mp4 of 6 worlds next to the checkpoint")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--task", choices=("repose", "rotate", "stand", "arm"), help="default: the checkpoint's task")
+    p.add_argument("--task", choices=("repose", "rotate", "stand", "arm", "insert"), help="default: the checkpoint's task")
     p.add_argument("--tag", default="", help="suffix of the output names")
     a = p.parse_args()
     ck = ppo.load(a.ckpt)

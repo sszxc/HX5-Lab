@@ -15,7 +15,7 @@ from robotics.policies.rl import repose_env as R
 from robotics.policies.rl.repose_env import qmul, qconj, qmat, qaxis, canon, support, surf_dist, KP, DR
 from robotics.sim import scene
 
-TABLE_Z = 0.71                                 # assumed table top (ros2_ur xacro 0.61; FK of real grasps ~0.71)
+TABLE_Z = 0.72                                 # table top: scene-camera estimate 0.72 +- 0.01 (ros2_ur xacro 0.61)
 SPAWN = np.array([[-0.05, -0.725], [0.25, -0.475]])  # object spawn rectangle on the table (world x, y)
 W0 = np.array([0.10, -0.60, TABLE_Z])          # observation origin (world-aligned axes)
 GOAL_Z = (0.10, 0.25)                          # goal object-centre height above the table
@@ -47,9 +47,10 @@ def arm_filter(xp, q_cmd, v_cmd, a, q_meas, dt=DT):
     return q, (q - q_cmd) / dt
 
 
-def build_model(sim_dt=0.005):
+def build_model(sim_dt=0.005, frame=False):
     """lab_scene + table at TABLE_Z + free object (box / cylinder / sphere geoms, as repose_env) + contact sensors:
-    5 fingers / palm vs object, hand subtree vs workcell, each arm body vs workcell (force, 3 each)."""
+    5 fingers / palm vs object, hand subtree vs workcell, each arm body vs workcell (force, 3 each).
+    frame=True: also a free square ring (4 box walls 'frame_0..3', sized by the insert env) after the object."""
     spec = scene.lab_scene()
     spec.joint("finger_r_joint2").range = [-1.570796, 0]  # RL hand range (lab_scene has the real -3.14)
     dz = TABLE_Z - 0.61
@@ -65,6 +66,12 @@ def build_model(sim_dt=0.005):
         b.add_geom(name=name, type=t, size=[0.025, 0.025, 0.025], condim=4, friction=[1, 0.01, 0.001],
                    rgba=[0.85, 0.65, 0.4, 1])
     b.mass, b.inertia, b.ipos, b.explicitinertial = 0.08, [3e-5] * 3, [0, 0, 0], True
+    if frame:
+        fb = spec.worldbody.add_body(name="frame", pos=list(W0 + [0.1, 0, 0.015]))
+        fb.add_freejoint(name="frame")
+        for i, p in enumerate(([0.03, 0, 0], [-0.03, 0, 0], [0, 0.03, 0], [0, -0.03, 0])):  # off-origin: geom_pos stays live
+            fb.add_geom(name=f"frame_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.01] * 3, pos=p, rgba=[0.2, 0.4, 0.8, 1])
+        fb.mass, fb.inertia, fb.ipos, fb.explicitinertial = 0.1, [9e-5, 9e-5, 1.5e-4], [0, 0, 0], True
     sens = lambda ot, on, rt, rn: spec.add_sensor(type=mujoco.mjtSensor.mjSENS_CONTACT, objtype=ot, objname=on,
                                                   reftype=rt, refname=rn, intprm=[2, 3, 1])
     X, B = mujoco.mjtObj.mjOBJ_XBODY, mujoco.mjtObj.mjOBJ_BODY
@@ -84,7 +91,8 @@ def build_model(sim_dt=0.005):
         if not (m.geom_contype[g] or m.geom_conaffinity[g]):
             continue
         bid = m.geom_bodyid[g]
-        ct, ca = (1, 6) if bid == m.body("obj").id else (2, 4) if bid in robot else (4, 3) if g in envg else (0, 0)
+        ct, ca = ((1, 6) if bid == m.body("obj").id else (2, 4) if bid in robot else (4, 3) if g in envg
+                  else (8, 7) if frame and bid == m.body("frame").id else (0, 0))  # frame: hits object, robot, workcell
         m.geom_contype[g], m.geom_conaffinity[g] = ct, ca
     m.actuator_biasprm[:3, 2] = -ARM_KV
     m.opt.timestep, m.opt.iterations, m.opt.ls_iterations = sim_dt, 5, 8
@@ -134,7 +142,9 @@ def start_bank(m, n=256, seed=0):
             if q is None:
                 continue
             d.qpos[:NA], d.qpos[NA:NA + NH] = q, 0.0
-            d.qpos[obj_adr:obj_adr + 3] = [0, 0, -1]  # object out of the way
+            d.qpos[obj_adr:obj_adr + 3] = [0, 0, -1]  # object (and frame) out of the way
+            if m.njnt > NA + NH + 1:
+                d.qpos[obj_adr + 7:obj_adr + 10] = [0, 0.5, -1]
             mujoco.mj_forward(m, d)
             if not any(c.dist < (START_CLEAR if tab in (c.geom1, c.geom2) else STAND_CLEAR) and (c.geom1 in envg or c.geom2 in envg)
                        for c in d.contact[:d.ncon]):
@@ -146,9 +156,12 @@ def start_bank(m, n=256, seed=0):
 
 
 class ArmReposeEnv(Env):
+    FRAME, EP = False, EP_LEN
+    BUF = (CON_PER_WORLD, CCD_PER_WORLD, NJ_PER_WORLD)
+
     def __init__(self, nworld, sim_dt=0.005):
         self.nworld = nworld
-        m = self.mj_model = build_model(sim_dt)
+        m = self.mj_model = build_model(sim_dt, frame=self.FRAME)
         self.mjx_model = mjx.put_model(m, impl="warp")
         self.n_frames = int(round(DT / sim_dt))
         self.hand_lo, self.hand_hi = jnp.array(m.actuator_ctrlrange[NA:].T)
@@ -176,6 +189,15 @@ class ArmReposeEnv(Env):
     @property
     def backend(self):
         return "mjx"
+
+    def _knobs(self, L):
+        return R.knobs(L)
+
+    def _goal_now(self, data, info, kn):  # goal used this step (subclasses: moving goals)
+        return info["goal_p"], info["goal_q"]
+
+    def _extra(self, data, info, kn, end):  # -> (extra episode-ending condition, extra metrics)
+        return jnp.zeros((), bool), {}
 
     # ---- per-world model ----
     def _model(self, info, g):
@@ -210,7 +232,7 @@ class ArmReposeEnv(Env):
     def _init(self, rng, L):
         """New episode: arm from the start bank, open hand, object lying on a random face (random yaw) in the spawn
         rectangle, goal = random rotation (<= ADR angle) of the start at 10-25 cm above a point of the rectangle."""
-        kn = R.knobs(L)
+        kn = self._knobs(L)
         k = jax.random.split(rng, 14)
         u = lambda key, lo, hi, shape=(): jax.random.uniform(key, shape, minval=lo, maxval=hi)
         qa = jnp.clip(self.bank[jax.random.randint(k[0], (), 0, self.bank.shape[0])]
@@ -243,7 +265,7 @@ class ArmReposeEnv(Env):
         pw, qw = data.qpos[NA + NH:NA + NH + 3], data.qpos[NA + NH + 3:NA + NH + 7]
         kp, kpg = self._kp(pw, qw) - w0, self._kp(info["goal_p"], info["goal_q"]) - w0
         tail = [10 * (info["goal_p"] - w0), canon(info["goal_q"])]
-        meta = [jax.nn.one_hot(shape, 3), 10 * size, R.knobs(info["adr"])["g"][None]]
+        meta = [jax.nn.one_hot(shape, 3), 10 * size, self._knobs(info["adr"])["g"][None]]
         ca, ch = info["ctrl"][:NA], info["ctrl"][NA:]
         clean = jnp.concatenate([qa, 0.1 * qda, ca, qh, 0.1 * qdh, ch, tau, info["last_a"], 10 * palm, prot,
                                  10 * tips.ravel(), 10 * (pw - w0), canon(qw), 10 * kp.ravel(), *tail,
@@ -263,25 +285,29 @@ class ArmReposeEnv(Env):
         drv = jnp.stack([dr["fric"] - 1, dr["kp"].mean() - 1, jnp.log(dr["damp"]).mean(), dr["delay"] / 2,
                          10 * jnp.abs(dr["q_bias"]).mean(), info["rho"] / 1000])
         priv = jnp.concatenate([clean, vel, jnp.log1p(f[:7]), jnp.log1p(f[7:].max())[None], drv,
-                                (info["adr"] / 50)[None], (info["t"] / EP_LEN)[None]])
+                                (info["adr"] / 50)[None], (info["t"] / self.EP)[None]])
         return {"state": noisy, "privileged_state": priv}
 
     def reset(self, rng, adr=0.0):
         qpos, info = self._init(rng, adr)
         info["adr"] = jnp.asarray(adr, jnp.float32)
-        data = mjx.make_data(self.mj_model, impl="warp", naconmax=self.nworld * CON_PER_WORLD,
-                             naccdmax=self.nworld * CCD_PER_WORLD, njmax=NJ_PER_WORLD)
-        data = mjx.forward(self._model(info, R.knobs(adr)["g"]), data.replace(qpos=qpos, ctrl=qpos[:NA + NH]))
+        con, ccd, nj = self.BUF
+        data = mjx.make_data(self.mj_model, impl="warp", naconmax=self.nworld * con, naccdmax=self.nworld * ccd,
+                             njmax=nj)
+        kn = self._knobs(adr)
+        data = mjx.forward(self._model(info, kn["g"]), data.replace(qpos=qpos, ctrl=qpos[:NA + NH]))
+        info["goal_p"], info["goal_q"] = self._goal_now(data, info, kn)
         obs = self._obs(data, info, jax.random.fold_in(rng, 7))
         z = jnp.zeros(())
         metrics = {"ep_end": z, "success": z, "reached": z, "dropped": z, "e_kp": z, "gate": z, "thumb": z,
-                   "nfing": z, "trunc": z, "goal_hit": z, "goal_try": z, "ep_crash": z, "lift": z, "table_f": z}
+                   "nfing": z, "trunc": z, "goal_hit": z, "goal_try": z, "ep_crash": z, "lift": z, "table_f": z,
+                   **{k: z for k in self._extra(data, info, kn, jnp.zeros((), bool))[1]}}
         return State(data, obs, z, z, metrics, info)
 
     def step(self, state, action):
         data, info = state.pipeline_state, state.info
         L = info["adr"]
-        kn = R.knobs(L)
+        kn = self._knobs(L)
         rng, k_kick, k_obs, k_new = jax.random.split(info["rng"], 4)
         dr = info["dr"]
         a = jnp.clip(action, -1.0, 1.0)
@@ -302,6 +328,7 @@ class ArmReposeEnv(Env):
 
         # reward (ADEPT): reach + keypoint goal term (gated by thumb + finger contact) + gate bonus; table penalty
         pw, qw = data.qpos[NA + NH:NA + NH + 3], data.qpos[NA + NH + 3:NA + NH + 7]
+        info = {**info, **dict(zip(("goal_p", "goal_q"), self._goal_now(data, info, kn)))}
         e_kp = self._e_kp(pw, qw, info["goal_p"], info["goal_q"])
         tips_o = (data.site_xpos[self.tips] - pw) @ qmat(qw)
         d_h = jnp.maximum(surf_dist(info["shape"], info["size"], tips_o), 0.0).max()
@@ -312,9 +339,11 @@ class ArmReposeEnv(Env):
         low = pw[2] - support(info["shape"], info["size"], qmat(qw)[2]) - TABLE_Z  # object bottom above the table
         nan = ~jnp.isfinite(data.qpos).all() | ~(jnp.abs(data.qvel) < 1e3).all()
         dropped = (pw[2] < TABLE_Z - 0.03) | (jnp.linalg.norm(pw[:2] - W0[:2]) > 0.45) | (pw[2] > TABLE_Z + 0.6) | nan
-        crash = (f[7:].max() > 0.1) & ~dropped
         t = info["t"] + 1
-        trunc = (t >= EP_LEN) & ~dropped & ~crash
+        lost, _ = self._extra(data, info, kn, jnp.zeros((), bool))
+        dropped = dropped | lost
+        crash = (f[7:].max() > 0.1) & ~dropped
+        trunc = (t >= self.EP) & ~dropped & ~crash
         end = dropped | crash | trunc
         reached = jnp.maximum(info["reached"], (e_kp < kn["tol"]).astype(jnp.float32))
         success = trunc & (e_kp < kn["tol"])
@@ -322,7 +351,8 @@ class ArmReposeEnv(Env):
         metrics = {"ep_end": fl(end), "success": fl(success), "reached": reached * end,
                    "dropped": fl(dropped & ~nan), "e_kp": e_kp, "gate": fl(gate), "thumb": fl(f[0] > R.GATE_N),
                    "nfing": fl((f[:5] > R.GATE_N).sum()), "trunc": fl(trunc), "goal_hit": fl(success),
-                   "goal_try": fl(end), "ep_crash": fl(crash), "lift": fl(low > 0.02), "table_f": f[6]}
+                   "goal_try": fl(end), "ep_crash": fl(crash), "lift": fl(low > 0.02), "table_f": f[6],
+                   **self._extra(data, info, kn, trunc)[1]}
         info = {**info, "rng": rng, "ctrl": cmd, "v_arm": v_arm, "abuf": jnp.stack([a, ab[0]]), "last_a": a, "t": t,
                 "reached": reached}
 
@@ -334,6 +364,7 @@ class ArmReposeEnv(Env):
                             qacc_warmstart=jnp.where(end, 0.0, data.qacc_warmstart),
                             ctrl=jnp.where(end, q_new[:NA + NH], data.ctrl))
         data = mjx.forward(self._model(info, kn["g"]), data)
+        info["goal_p"], info["goal_q"] = self._goal_now(data, info, kn)
         obs = self._obs(data, info, k_obs)
         return state.replace(pipeline_state=data, obs=obs, reward=jnp.where(nan, 0.0, reward),
                              done=fl(dropped | crash), metrics=metrics, info=info)
