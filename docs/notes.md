@@ -888,3 +888,22 @@ does not state the table / spawn / goal regions, the start pose or the terminati
 - 1.85B (ADR 38): eval at ADR 38 success 0.40, drop 0.09, crash 0.06. Video: large goal rotations via the wrist
   (palm sideways / hand pointing down), little in-hand regrasping; thin cylinders still get knocked away.
 - 2.11B: ADR 40 (37 at 1.67B, 39 at 1.83B), KL 0.13–0.16, crash ~0.03, table force 3–4.5 N.
+- End (4B, 18.3 h, ~61k steps/s): ADR 46 (44 for 3.0–3.55B, 45 at 3.6B). Training success 0.37, lift 0.71, drop 0.09,
+  crash 0.06, table force 3–5.6 N, KL 0.10, std 0.23 → 0.30 over 3–4B.
+- Fair evals (1024 eps, deterministic; success / drop / crash / median e_kp mm):
+
+  | ckpt | ADR 20 | ADR 30 | ADR 40 | ADR 46 |
+  |---|---|---|---|---|
+  | 196M | 0.47 / .04 / .05 / 34 | 0.29 / .05 / .06 / 51 | 0.17 / .06 / .07 / 57 | 0.13 / .09 / .08 / 60 |
+  | 983M | 0.55 / .09 / .07 / 27 | 0.41 / .08 / .07 / 37 | 0.32 / .11 / .09 / 42 | 0.26 / .11 / .10 / 47 |
+  | 1966M | 0.56 / .08 / .04 / 25 | 0.42 / .09 / .05 / 35 | 0.36 / .10 / .07 / 41 | 0.32 / .10 / .08 / 43 |
+  | 2949M | 0.60 / .07 / .03 / 21 | 0.45 / .10 / .05 / 34 | 0.42 / .11 / .05 / 32 | 0.36 / .12 / .05 / 41 |
+  | 4000M | 0.61 / .08 / .03 / 20 | 0.48 / .08 / .04 / 30 | 0.41 / .09 / .05 / 34 | 0.37 / .11 / .06 / 36 |
+
+  Better at every level up to 3B; 3B → 4B is flat (±0.03), i.e. the plateau stop rule is met.
+- Final at ADR 46: box 0.41 / cyl 0.32 / sph 0.33; thumb contact 0.67, palm 0.06 (fingertip grasps). Crashes 67/1024:
+  wrist_1 87%, median 154 N, mid-episode (median step 61); early crashes 1. A real deployment needs a table-clearance
+  guard on the arm command (wrist_1 is the body to watch).
+- Videos (`out/rl/arm/pre/step_04000M_adr{30,40,46}.mp4`): large goal rotations are done by the wrist (hand sideways /
+  pointing down) with little in-hand regrasping; the persistent failure is a thin cylinder (19 mm) knocked away, after
+  which the hand rests on the table.
