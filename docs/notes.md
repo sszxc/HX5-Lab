@@ -796,6 +796,20 @@ Design (same for both tasks; user chose A then B, local GPU only):
   - Caveats: one pretraining run, eval noise ±0.05 (A), 2–4 seeds per arm. A's reward paid for speed without limit:
     gaits ran at the action limit (future continuous tasks: target / capped rate, then reward robustness).
 
+## Scene camera extrinsics (2026-11-25; ros2_ur `scripts/calib/scene_extrinsic.py`)
+- Scene D435 (801312070597), recorded factory intrinsics. Fit of the rendered UR5 + HX5 at measured joints to blue joint
+  caps + image edges, 596 frames of 6 sessions of 11-17 (153650, 154518, 164115, 165355, 165742, 170158; background shift
+  ≤ 0.22 px). Result: `assets/mujoco/lab/scene_camera.json` (K, dist, `T_base_cam`); camera at base_link
+  (0.466, 0.108, 0.410) m, 49.6° below horizontal.
+- Accuracy: two fits on disjoint episodes differ by 0.73 / 1.18 px (median / max) on the table plane = 1.1 / 3.1 mm. A fit
+  without the blue-cup sessions (blue cup in the cap mask) from a 1.5° / 15 mm perturbed start: 0.89 / 1.28 px. Held-out
+  edge error 1.7–1.8 px (the blue error is inflated by the cup and the hand LEDs).
+- Valid only for these sessions: Oct 29–30 is shifted by ~18–21 px and 11-17 150348 / 151430 / most of 151902 by ~6.5 px
+  (the camera moved); later recordings are not checked. The Oct data is set aside.
+- Table top with this pose and the bottle STL (80 × 80 × 140 mm): image only 0.704–0.720 m (yellow threshold), fingertip
+  circumcentre + image crosses zero at 0.722, bottle-body IoU flat over 0.71–0.73 → 0.72 ± 0.01 m (−0.28 below base_link),
+  to be measured.
+
 ## ADEPT-style arm + hand reposing pretraining (2026-11-24; `arm_repose_env.py`)
 Scope (user, 2026-11-24): pretraining only (downstream later), ADEPT's full task (object on the table → grasp, lift,
 reorient, transport to a 6D goal in the air) with the hand starting near the object, local GPU, arm joint speed
@@ -810,8 +824,8 @@ does not state the table / spawn / goal regions, the start pose or the terminati
 - FK of recorded real joint states (ros2_ur lerobot sets) with that model: the hand never goes below z 0.72. Red-block
   pinch (29 eps): lowest fingertip 0.734–0.749 at the grasp, while the wrist camera shows the fingertips ~1–2 cm above
   the table next to a ~3 cm block; cap twist (15 eps, bottle 140 + cap 25 mm): 0.836–0.866 → table ≈ 0.69–0.70;
-  blue cup 0.768–0.809. With 0.61 the fingers would be 12–14 cm above the table at a pinch. The 11-23 camera fit gave
-  ~0.72. With 0.71 the arm links of the real recordings clear the table by ≥ 3.1 cm (wrist_1, red block), ≥ 5.3 cm
+  blue cup 0.768–0.809. With 0.61 the fingers would be 12–14 cm above the table at a pinch. Scene-camera estimate
+  (11-25, section below): 0.72 ± 0.01. With 0.71 the arm links of the real recordings clear the table by ≥ 3.1 cm (wrist_1, red block), ≥ 5.3 cm
   (forearm).
 - If confirmed, ros2_ur's table collision box is ~10 cm below the real table (its collision checks do not protect the hand).
 - Palm-down reachability (palm centre 10 cm above the table, 8 finger yaws, no workcell contact): table 0.61 → only a
