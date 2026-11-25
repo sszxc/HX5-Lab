@@ -885,3 +885,6 @@ does not state the table / spawn / goal regions, the start pose or the terminati
   knocked-away objects with the hand then resting flat on the table (the table-force rise).
 - 1.55B: ADR 35 (31 at 980M, 33 for 1.18–1.47B); KL back to 0.17–0.2, crash 0.05–0.09, drop 0.07–0.12, table force
   ~4.5 N. Eval: ADR 30 success 0.39 (196M 0.29, 872M 0.35), drop 0.09, crash 0.04; ADR 35 success 0.39.
+- 1.85B (ADR 38): eval at ADR 38 success 0.40, drop 0.09, crash 0.06. Video: large goal rotations via the wrist
+  (palm sideways / hand pointing down), little in-hand regrasping; thin cylinders still get knocked away.
+- 2.11B: ADR 40 (37 at 1.67B, 39 at 1.83B), KL 0.13–0.16, crash ~0.03, table force 3–4.5 N.
