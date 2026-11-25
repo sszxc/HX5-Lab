@@ -907,3 +907,28 @@ does not state the table / spawn / goal regions, the start pose or the terminati
 - Videos (`out/rl/arm/pre/step_04000M_adr{30,40,46}.mp4`): large goal rotations are done by the wrist (hand sideways /
   pointing down) with little in-hand regrasping; the persistent failure is a thin cylinder (19 mm) knocked away, after
   which the hand rests on the table.
+
+## Arm downstream: insert a cuboid into a free square frame (2026-11-25; `arm_insert_env.py`)
+User (11-25): table top = the scene-camera real2sim estimate 0.72 m; downstream = insert a cuboid into a '口'-shaped part,
+both free on the table, small clearance; arms scratch / naive FT / ADEPT only; real robot later. User choices: the red
+cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully inserted (the hand may still hold it).
+- Table 0.71 → 0.72 (`TABLE_Z`): prior on its own task, 1024 eps: ADR 20 0.59 (0.61 at 0.71), ADR 46 0.36 (0.37); no
+  retraining.
+- Env (subclass of `ArmReposeEnv`, same obs / reward / termination, so the prior loads without BC): frame = 4 box walls,
+  30 mm high, 15 mm thick, hole 50 mm + 2 × clearance, 0.1 kg, free joint; cuboid 600 kg/m³ (203 g) starts lying (random
+  long face, random yaw); both in the 30 × 25 cm spawn rectangle, centres ≥ 14 cm apart, frame yaw random. Goal = the
+  cuboid's inserted pose in the frame (upright, square axes along the frame, nearest of the 8 symmetric poses) from the
+  current frame pose every step. ADR: L 0–25 goal 2 cm above the frame top; L 25–50 it descends to full depth while the
+  clearance shrinks 8 → 2 mm; tol 40 → 10 mm, α 15 → 30. Physics DR off. Full gravity; scratch uses the pretraining
+  0 → g ramp over L 0–20 (`--g_curriculum 1`). 300 steps (15 s). Frame > 0.45 m from W0 or tipped > 45° ends the episode
+  (`ep_lost`, counted in drop). Fair metric `ins`: at the episode end bottom ≤ 5 mm above the table, centre inside the
+  hole, tilt < 10°.
+- Model detail: geoms created at the body origin get `geom_sameframe` and ignore later `geom_pos` edits; the frame walls
+  are created off-origin. CPU drop test (arm parked): aligned or 3° yawed cuboid drops to the bottom at 2 and 8 mm, the
+  frame stays (0.5 mm); on the wall it rests on top; 1 cm off pushes the frame 8–14 mm.
+- Buffers: prior rollouts ≤ 29 contacts / world, nefc ≤ 245 → (48, 24, 320); (96, 32, 500) ran out of GPU memory.
+  Training ~41–43k steps/s at 2048 envs (≈ 6.5 h per 1B).
+- Zero-shot prior (1024 eps): L 0 success 0.54 (picks the cuboid, stands it up above the frame), lost 11%, crash 6%;
+  L 25 0.37; L 50 0.00 (ins 0.001), lost 25%, crash 22% (the arm goes for the low goal and hits the table).
+- Runs (`out/rl/insert/chain.sh`, 1B steps each, seeds 0 then 1, save every ~50M): `adept_s*` (prior → critic
+  warm-up 20 → actor LR 1e-5, clip 0.05), `ft_s*` (prior, PPO defaults), `scratch_s*` (random init, g curriculum).
