@@ -954,6 +954,10 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
 | adept_s1 | 491M | 40 | 0.66 | 0.39 | 0.001 | 0.14 | 0.09 |
 | adept_s1 | 737M | 42 | 0.69 | 0.43 | 0.005 | 0.15 | 0.09 |
 | adept_s1 | 1000M | 43 | 0.71 | 0.49 | 0.009 | 0.12 | 0.08 |
+| ft_s1 | 245M | 45 | 0.64 | 0.52 | 0.06 | 0.08 | 0.08 |
+| ft_s1 | 491M | 50 | 0.20 | 0.27 | 0.49 | 0.05 | 0.02 |
+| ft_s1 | 737M | 50 | 0.17 | 0.14 | 0.68 | 0.05 | 0.03 |
+| ft_s1 | 1000M | 50 | 0.24 | 0.13 | **0.72** | 0.05 | 0.05 |
 
 Sample efficiency, L 50 `ins` (1024 eps) at 49 / 98 / 147 / 196 / 245M: adept_s0 0 / 0 / 0 / 0 / 0; ft_s0 0 / 0 / 0.02 /
 0.07 / 0.17; scratch_s0 0 / **0.62** / 0.68 / 0.72 / 0.75. First step at ADR ≥ 40 / 50: adept 389M / –, ft 79M / 275M,
@@ -983,3 +987,6 @@ scratch 62M / 77M (g curriculum: ADR 20 = full gravity at 43M).
 - Seed 0 picture: the reposing prior does not speed up insertion (scratch with the g curriculum is ~3× faster to 0.6);
   naive FT ends highest (0.75 vs 0.65 at 1B); ADEPT's conservative update fails. Confound: scratch gets the gravity
   curriculum, FT / ADEPT start at full gravity (as agreed). Seed 1 running.
+- ft_s1: ADR 50 at 361M (s0 275M); L 50 ins at 49 / 98 / 147 / 196 / 245M 0 / 0 / 0.01 / 0.02 / 0.06, 1B 0.72
+  (s0 0.75). Breakdown (1000M): inserted 0.73, tilted 0.11, lost 0.05, crash 0.04; frame xy shift in inserted
+  episodes median 63 mm, p90 128 mm (as s0); cuboid lifted ≥ 45 mm (p10) before going in.
