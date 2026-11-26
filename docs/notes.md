@@ -932,3 +932,21 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
   L 25 0.37; L 50 0.00 (ins 0.001), lost 25%, crash 22% (the arm goes for the low goal and hits the table).
 - Runs (`out/rl/insert/chain.sh`, 1B steps each, seeds 0 then 1, save every ~50M): `adept_s*` (prior → critic
   warm-up 20 → actor LR 1e-5, clip 0.05), `ft_s*` (prior, PPO defaults), `scratch_s*` (random init, g curriculum).
+- Actual speed ~50k steps/s (5.5 h per 1B).
+
+### Results (fair evals: 1024 eps, deterministic, fixed ADR; `<ckpt>_adr<L>_eval.json`)
+| run | step | ADR reached | L 25 success | L 40 success | L 50 ins | L 50 lost | L 50 crash |
+|---|---|---|---|---|---|---|---|
+| prior (zero-shot) | – | – | 0.37 | – | 0.001 | 0.25 | 0.22 |
+| adept_s0 | 245M | 38 | 0.61 | 0.29 | 0.003 | 0.22 | 0.16 |
+| adept_s0 | 491M | 40 | 0.66 | 0.39 | 0.008 | 0.20 | 0.10 |
+| adept_s0 | 737M | 42 | 0.69 | 0.45 | 0.005 | 0.12 | 0.08 |
+| adept_s0 | 1000M | 43 | 0.70 | 0.49 | 0.013 | 0.10 | 0.08 |
+
+- adept_s0: ADR 39 by 300M, then ~1 level / 150M (success 0.30–0.36 against the 0.4 threshold); 1B ends at ADR 43.
+- Failure breakdown, adept_s0 1000M (final state of the first episode, scratchpad `ins_diag.py`): at L 50 (2 mm)
+  inserted 0.02, frame lost 0.11, crash 0.06, upright over the hole but stuck 0.13, **tilted 0.67** (61% still held;
+  85% of them centred over the hole; tilt median 24°, p10–p75 12–38°; lowest corner median 24 mm above the table, i.e.
+  ~6 mm inside the 30 mm frame) → the cuboid jams tilted in the hole entrance. L 43 (3.7 mm): upright and partly in
+  0.33, tilted 0.45. 40% of L 50 episodes get the cuboid upright over the hole, but the median deepest point is 24 mm
+  (6 mm in). Video `adept_s0/step_01000M_adr50.mp4`.
