@@ -946,6 +946,14 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
 | ft_s0 | 491M | 50 | 0.29 | 0.14 | 0.62 | 0.05 | 0.04 |
 | ft_s0 | 737M | 50 | 0.35 | 0.08 | 0.73 | 0.05 | 0.04 |
 | ft_s0 | 1000M | 50 | 0.31 | 0.07 | **0.75** | 0.05 | 0.04 |
+| scratch_s0 | 245M | 50 | 0.02 | 0.02 | 0.75 | 0.07 | 0.04 |
+| scratch_s0 | 491M | 50 | 0.01 | 0.03 | 0.64 | 0.08 | 0.05 |
+| scratch_s0 | 737M | 50 | 0.02 | 0.07 | 0.67 | 0.09 | 0.05 |
+| scratch_s0 | 1000M | 50 | 0.01 | 0.02 | 0.65 | 0.10 | 0.05 |
+
+Sample efficiency, L 50 `ins` (1024 eps) at 49 / 98 / 147 / 196 / 245M: adept_s0 0 / 0 / 0 / 0 / 0; ft_s0 0 / 0 / 0.02 /
+0.07 / 0.17; scratch_s0 0 / **0.62** / 0.68 / 0.72 / 0.75. First step at ADR ≥ 40 / 50: adept 389M / –, ft 79M / 275M,
+scratch 62M / 77M (g curriculum: ADR 20 = full gravity at 43M).
 
 - adept_s0: ADR 39 by 300M, then ~1 level / 150M (success 0.30–0.36 against the 0.4 threshold); 1B ends at ADR 43.
 - Failure breakdown, adept_s0 1000M (final state of the first episode, scratchpad `ins_diag.py`): at L 50 (2 mm)
@@ -962,3 +970,12 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
   Video `ft_s0/step_01000M_adr50.mp4` (inserts with the hand low over the table, palm down).
 - So far: ADEPT's conservative update (LR 1e-5, clip 0.05) cannot leave the prior's 'hold above the goal' behaviour
   for the contact-rich last stage; naive FT gets through.
+- scratch_s0 (random init, g 0 → 1 over ADR 0–20): fastest by far (ins 0.62 at 98M), peak 0.75 at 245M, then 0.65 at
+  1B with lost 0.07 → 0.10. Forgets the intermediate goals like ft. L 50 breakdown (1000M): inserted 0.68, tilted 0.14,
+  frame lost 0.09, crash 0.05. Real insertions (cuboid bottom first lifted ≥ 83 mm p10, frame rise ≤ 46 mm) but after
+  inserting it drags the frame + cuboid along the table: frame xy shift median 153 mm, p90 251 mm (ft 52 / 127 mm);
+  the goal follows the frame, so nothing penalises it; the drag ends some episodes as frame lost (> 0.45 m from W0).
+  Video `scratch_s0/step_01000M_adr50.mp4`.
+- Seed 0 picture: the reposing prior does not speed up insertion (scratch with the g curriculum is ~3× faster to 0.6);
+  naive FT ends highest (0.75 vs 0.65 at 1B); ADEPT's conservative update fails. Confound: scratch gets the gravity
+  curriculum, FT / ADEPT start at full gravity (as agreed). Seed 1 running.
