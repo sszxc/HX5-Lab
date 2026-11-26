@@ -942,6 +942,10 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
 | adept_s0 | 491M | 40 | 0.66 | 0.39 | 0.008 | 0.20 | 0.10 |
 | adept_s0 | 737M | 42 | 0.69 | 0.45 | 0.005 | 0.12 | 0.08 |
 | adept_s0 | 1000M | 43 | 0.70 | 0.49 | 0.013 | 0.10 | 0.08 |
+| ft_s0 | 245M | 50 | 0.59 | 0.51 | 0.18 | 0.07 | 0.09 |
+| ft_s0 | 491M | 50 | 0.29 | 0.14 | 0.62 | 0.05 | 0.04 |
+| ft_s0 | 737M | 50 | 0.35 | 0.08 | 0.73 | 0.05 | 0.04 |
+| ft_s0 | 1000M | 50 | 0.31 | 0.07 | **0.75** | 0.05 | 0.04 |
 
 - adept_s0: ADR 39 by 300M, then ~1 level / 150M (success 0.30–0.36 against the 0.4 threshold); 1B ends at ADR 43.
 - Failure breakdown, adept_s0 1000M (final state of the first episode, scratchpad `ins_diag.py`): at L 50 (2 mm)
@@ -950,3 +954,11 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
   ~6 mm inside the 30 mm frame) → the cuboid jams tilted in the hole entrance. L 43 (3.7 mm): upright and partly in
   0.33, tilted 0.45. 40% of L 50 episodes get the cuboid upright over the hole, but the median deepest point is 24 mm
   (6 mm in). Video `adept_s0/step_01000M_adr50.mp4`.
+- ft_s0 (PPO defaults, LR 3e-4): ADR 36 at 38M, 50 by ~240M; training ep_ins 0.66 at 654M, 0.80 at 1B. Forgets the
+  intermediate goals (L 25 / 40 success 0.3 / 0.07: it inserts to the bottom whatever the goal height). L 50 breakdown
+  (1000M): inserted 0.74–0.78 (run-to-run ±0.02), tilted 0.11, frame lost 0.04, crash 0.03. Real insertions: in the
+  inserted episodes the cuboid's bottom first rises ≥ 43 mm (p10, walls 30 mm) and the frame rises ≤ 25 mm (not lifted
+  over the cuboid), but the frame is pushed around: xy shift median 52 mm, p90 127 mm, max tilt median 9°, p90 19°.
+  Video `ft_s0/step_01000M_adr50.mp4` (inserts with the hand low over the table, palm down).
+- So far: ADEPT's conservative update (LR 1e-5, clip 0.05) cannot leave the prior's 'hold above the goal' behaviour
+  for the contact-rich last stage; naive FT gets through.
