@@ -1049,7 +1049,10 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
 | ft_s0 (round 1, single size, no penalty) | 0.54 | 0.69 | 0.29 | 0.62 | 0.50 | 0.12 | 0.43 | 0.06 | 0.08 | 55 / 139 |
 | scratch_s0 (round 1, single size) | 0.17 | 0.64 | 0.04 | 0.08 | 0.16 | 0.00 | 0.01 | 0.19 | 0.24 | 113 / 300 |
 | ft_var_s0 | **0.64** | 0.66 | 0.54 | 0.67 | 0.64 | 0.36 | 0.54 | 0.04 | 0.04 | 39 / 101 |
+| scratch_var_s0 | 0.53 | 0.53 | 0.35 | 0.53 | 0.51 | 0.10 | 0.39 | 0.07 | 0.05 | 55 / 132 |
 
 - ft_var_s0: ADR 40 / 45 / 50 at 188 / 331 / 425M (ft_s0 79 / 216 / 275M); var `ins` 0.06 / 0.44 / 0.58 / 0.64 at
   245 / 491 / 737M / 1B. Smallest cuboids hardest; a little below the single-size policy at the nominal size.
-- scratch_var_s0 still at ADR 0 at 69M (success 0.21–0.28, drop 0.3; round-1 scratch left ADR 0 at ~30M).
+- scratch_var_s0: stuck at ADR 0 (zero gravity, success 0.2–0.3, drop 0.3) until 154M, then ADR 20 / 40 / 50 at
+  176 / 304 / 407M; var `ins` 0.01 / 0.43 / 0.49 / 0.53 at 245 / 491 / 737M / 1B (ft_var_s0 0.06 / 0.44 / 0.58 / 0.64).
+  Below ft_var on every size set, most at the small / out-of-range sizes; pushes the frame more (55 vs 39 mm).
