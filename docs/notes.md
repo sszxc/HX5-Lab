@@ -958,6 +958,10 @@ cuboid 50 × 50 × 135 mm, final clearance 2 mm per side, success = fully insert
 | ft_s1 | 491M | 50 | 0.20 | 0.27 | 0.49 | 0.05 | 0.02 |
 | ft_s1 | 737M | 50 | 0.17 | 0.14 | 0.68 | 0.05 | 0.03 |
 | ft_s1 | 1000M | 50 | 0.24 | 0.13 | **0.72** | 0.05 | 0.05 |
+| scratch_s1 | 245M | 50 | 0.06 | 0.22 | 0.30 | 0.09 | 0.04 |
+| scratch_s1 | 491M | 50 | 0.06 | 0.10 | 0.41 | 0.11 | 0.04 |
+| scratch_s1 | 737M | 50 | 0.06 | 0.07 | 0.36 | 0.11 | 0.03 |
+| scratch_s1 | 1000M | 50 | 0.04 | 0.13 | 0.38 | 0.10 | 0.04 |
 
 Sample efficiency, L 50 `ins` (1024 eps) at 49 / 98 / 147 / 196 / 245M: adept_s0 0 / 0 / 0 / 0 / 0; ft_s0 0 / 0 / 0.02 /
 0.07 / 0.17; scratch_s0 0 / **0.62** / 0.68 / 0.72 / 0.75. First step at ADR ≥ 40 / 50: adept 389M / –, ft 79M / 275M,
@@ -990,3 +994,28 @@ scratch 62M / 77M (g curriculum: ADR 20 = full gravity at 43M).
 - ft_s1: ADR 50 at 361M (s0 275M); L 50 ins at 49 / 98 / 147 / 196 / 245M 0 / 0 / 0.01 / 0.02 / 0.06, 1B 0.72
   (s0 0.75). Breakdown (1000M): inserted 0.73, tilted 0.11, lost 0.05, crash 0.04; frame xy shift in inserted
   episodes median 63 mm, p90 128 mm (as s0); cuboid lifted ≥ 45 mm (p10) before going in.
+- scratch_s1: much slower than s0 (ADR 40 / 50 at 88M / 281M vs 62M / 77M); L 50 ins 0.24 at 196M, peak 0.41 at 491M,
+  0.38 at 1B. Breakdown (1000M): inserted 0.35, tilted 0.36 (jammed in the entrance, as adept), lost 0.10, crash 0.04;
+  drags the frame (inserted episodes: xy shift median 109 mm, p90 188 mm).
+
+### Summary (3 arms × 2 seeds × 1B, L 50 = fully inserted at 2 mm clearance)
+L 50 `ins` per checkpoint (1024 eps):
+
+| step | adept s0 | adept s1 | ft s0 | ft s1 | scratch s0 | scratch s1 |
+|---|---|---|---|---|---|---|
+| 98M | 0.004 | 0.001 | 0.004 | 0.002 | 0.62 | 0.002 |
+| 196M | 0.001 | 0.006 | 0.07 | 0.02 | 0.72 | 0.24 |
+| 245M | 0.003 | 0.005 | 0.18 | 0.06 | 0.75 | 0.30 |
+| 491M | 0.008 | 0.001 | 0.62 | 0.49 | 0.64 | 0.41 |
+| 737M | 0.005 | 0.005 | 0.73 | 0.68 | 0.67 | 0.36 |
+| 1000M | 0.013 | 0.009 | **0.75** | **0.72** | 0.65 | 0.38 |
+
+- ADEPT (critic warm-up, actor LR 1e-5, clip 0.05): fails on both seeds (ADR 43, ins ≈ 0.01): too small an update to
+  leave the prior's hold-above-the-goal behaviour; ends with the cuboid tilted and jammed in the hole entrance.
+- Naive FT: best and consistent at 1B (0.75 / 0.72), but slow (ins ≥ 0.5 only after ~450M).
+- Scratch (with the g curriculum): seed-dependent (0.65 / 0.38 at 1B); s0 was the fastest of all (0.62 at 98M), s1
+  not. Both scratch seeds drag the frame + cuboid along the table after inserting (no penalty: the goal follows the
+  frame).
+- All post-trained policies forget the intermediate (partial-depth) goals; irrelevant to the task.
+- Prior value here: final level and seed robustness (FT), not sample efficiency. Its pretraining habit (hold the
+  object in the air at the goal) is a local optimum for a contact-rich last stage.
