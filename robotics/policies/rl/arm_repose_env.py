@@ -15,7 +15,7 @@ from robotics.policies.rl import repose_env as R
 from robotics.policies.rl.repose_env import qmul, qconj, qmat, qaxis, canon, support, surf_dist, KP, DR
 from robotics.sim import scene
 
-TABLE_Z = 0.72                                 # table top: scene-camera estimate 0.72 +- 0.01 (ros2_ur xacro 0.61)
+TABLE_Z = 0.74                                 # table top: measured 11-26 (camera estimate 0.72; ros2_ur xacro 0.61)
 SPAWN = np.array([[-0.05, -0.725], [0.25, -0.475]])  # object spawn rectangle on the table (world x, y)
 W0 = np.array([0.10, -0.60, TABLE_Z])          # observation origin (world-aligned axes)
 GOAL_Z = (0.10, 0.25)                          # goal object-centre height above the table
@@ -196,8 +196,8 @@ class ArmReposeEnv(Env):
     def _goal_now(self, data, info, kn):  # goal used this step (subclasses: moving goals)
         return info["goal_p"], info["goal_q"]
 
-    def _extra(self, data, info, kn, end):  # -> (extra episode-ending condition, extra metrics)
-        return jnp.zeros((), bool), {}
+    def _extra(self, data, info, kn, end):  # -> (extra episode-ending condition, extra metrics, extra reward)
+        return jnp.zeros((), bool), {}, jnp.zeros(())
 
     # ---- per-world model ----
     def _model(self, info, g):
@@ -300,8 +300,8 @@ class ArmReposeEnv(Env):
         obs = self._obs(data, info, jax.random.fold_in(rng, 7))
         z = jnp.zeros(())
         metrics = {"ep_end": z, "success": z, "reached": z, "dropped": z, "e_kp": z, "gate": z, "thumb": z,
-                   "nfing": z, "trunc": z, "goal_hit": z, "goal_try": z, "ep_crash": z, "lift": z, "table_f": z,
-                   **{k: z for k in self._extra(data, info, kn, jnp.zeros((), bool))[1]}}
+                   "nfing": z, "trunc": z, "goal_hit": z, "goal_try": z, "ep_crash": z, "ep_nan": z, "lift": z,
+                   "table_f": z, **{k: z for k in self._extra(data, info, kn, jnp.zeros((), bool))[1]}}
         return State(data, obs, z, z, metrics, info)
 
     def step(self, state, action):
@@ -340,7 +340,7 @@ class ArmReposeEnv(Env):
         nan = ~jnp.isfinite(data.qpos).all() | ~(jnp.abs(data.qvel) < 1e3).all()
         dropped = (pw[2] < TABLE_Z - 0.03) | (jnp.linalg.norm(pw[:2] - W0[:2]) > 0.45) | (pw[2] > TABLE_Z + 0.6) | nan
         t = info["t"] + 1
-        lost, _ = self._extra(data, info, kn, jnp.zeros((), bool))
+        lost, _, r_x = self._extra(data, info, kn, jnp.zeros((), bool))
         dropped = dropped | lost
         crash = (f[7:].max() > 0.1) & ~dropped
         trunc = (t >= self.EP) & ~dropped & ~crash
@@ -351,7 +351,7 @@ class ArmReposeEnv(Env):
         metrics = {"ep_end": fl(end), "success": fl(success), "reached": reached * end,
                    "dropped": fl(dropped & ~nan), "e_kp": e_kp, "gate": fl(gate), "thumb": fl(f[0] > R.GATE_N),
                    "nfing": fl((f[:5] > R.GATE_N).sum()), "trunc": fl(trunc), "goal_hit": fl(success),
-                   "goal_try": fl(end), "ep_crash": fl(crash), "lift": fl(low > 0.02), "table_f": f[6],
+                   "goal_try": fl(end), "ep_crash": fl(crash), "ep_nan": fl(nan), "lift": fl(low > 0.02), "table_f": f[6],
                    **self._extra(data, info, kn, trunc)[1]}
         info = {**info, "rng": rng, "ctrl": cmd, "v_arm": v_arm, "abuf": jnp.stack([a, ab[0]]), "last_a": a, "t": t,
                 "reached": reached}
@@ -366,5 +366,5 @@ class ArmReposeEnv(Env):
         data = mjx.forward(self._model(info, kn["g"]), data)
         info["goal_p"], info["goal_q"] = self._goal_now(data, info, kn)
         obs = self._obs(data, info, k_obs)
-        return state.replace(pipeline_state=data, obs=obs, reward=jnp.where(nan, 0.0, reward),
+        return state.replace(pipeline_state=data, obs=obs, reward=jnp.where(nan, 0.0, reward + r_x),
                              done=fl(dropped | crash), metrics=metrics, info=info)

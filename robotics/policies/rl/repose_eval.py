@@ -25,18 +25,18 @@ def make_env(task, n, env_kw):
         task, R.ReposeEnv)(n, **env_kw)
 
 
-def run(ck, adr, n, seed=0, record=0, task=None):
+def run(ck, adr, n, seed=0, record=0, task=None, env_kw=None):
     task0 = ck.get("task", "repose")
     task = task or task0
-    env = make_env(task, n, ck.get("env", {}) if task == task0 else {})
+    env = make_env(task, n, {**(ck.get("env", {}) if task == task0 else {}), **(env_kw or {})})
     cfg = ck["cfg"]
     reset, step = jax.jit(jax.vmap(env.reset, in_axes=(0, None))), jax.jit(jax.vmap(env.step))
     pol = jax.jit(lambda o: ppo.policy_mean(ck["params"], ck["norm"], o, cfg["obs_clip"]))
     s = reset(jax.random.split(jax.random.PRNGKey(seed), n), float(adr))
-    first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q", "clr") if k in s.info}
+    first = {k: np.array(s.info[k]) for k in ("shape", "size", "goal_p", "goal_q", "clr", "fdim") if k in s.info}
     done = np.zeros(n, bool)
     eps = [k for k in s.metrics if k.startswith("ep_") and k != "ep_end"]
-    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits", *eps)}
+    out = {k: np.zeros(n) for k in ("success", "dropped", "e_kp", "len", "hits", "trunc", *eps)}
     contact = np.zeros((n, 6))
     frames = []
     for t in range(getattr(env, "EP", R.EP_LEN)):
@@ -51,12 +51,14 @@ def run(ck, adr, n, seed=0, record=0, task=None):
         if record:  # an ended world's post-step state is already the next episode's reset
             frames.append((np.array(s.pipeline_state.qpos[:record]), (live & ~end)[:record].copy(),
                            np.array(s.info["goal_p"][:record]), np.array(s.info["goal_q"][:record])))
-        for k in ("success", "dropped", "e_kp", *eps):
+        for k in ("success", "dropped", "e_kp", "trunc", *eps):
             out[k][end] = m[k][end]
         done |= end
     res = {"adr": adr, "n": n, "success": out["success"].mean(), "drop": out["dropped"].mean(),
            "e_kp_mm": 1000 * np.median(out["e_kp"]), "len": out["len"].mean(), "goal_hits": out["hits"].mean(),
-           **{k[3:]: out[k].mean() for k in eps}}
+           **{k[3:]: out[k].mean() for k in eps if k != "ep_fshift"}}
+    if "ep_fshift" in out:  # frame shift over the episodes that ran to the end
+        res["fshift_mm_p50"], res["fshift_mm_p90"] = 1000 * np.percentile(out["ep_fshift"][out["trunc"] > 0], [50, 90])
     for i, name in enumerate(SHAPES):
         sel = first["shape"] == i
         res[f"success_{name}"] = out["success"][sel].mean() if sel.any() else float("nan")
@@ -69,10 +71,7 @@ def render(env, first, frames, path, k, size=(320, 240)):
     """Tile k worlds' first episodes into one mp4 (one frame per control step, 20 fps)."""
     arm = isinstance(env, ArmReposeEnv)  # own model copy (geom sizes are edited per world); goal ghost = extra mjvGeom
     m = AR.build_model(frame=env.FRAME) if arm else R.build_model()[0]
-    if arm and env.FRAME:  # frame walls at the evaluated clearance
-        fg = [m.geom(f"frame_{i}").id for i in range(4)]
-        m.geom_pos[fg], m.geom_size[fg] = frame_geoms(np, first["clr"][0])
-        m.geom_rbound[fg] = np.linalg.norm(m.geom_size[fg], axis=-1)
+    fg = [m.geom(f"frame_{i}").id for i in range(4)] if arm and env.FRAME else []
     m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_MIDPHASE
     d = mujoco.MjData(m)
     r = mujoco.Renderer(m, size[1], size[0])
@@ -93,6 +92,9 @@ def render(env, first, frames, path, k, size=(320, 240)):
                     m.geom_size[gid] = [sz, [sz[0], sz[2], 0], [sz[0], 0, 0]][i] if i == shape else 1e-4
                     m.geom_rbound[gid] = np.linalg.norm(sz) if i == shape else 2e-4
                     m.geom_rgba[gid] = [0.85, 0.65, 0.4, 1] if i == shape else [0, 0, 0, 0]
+                if fg:  # this world's frame walls
+                    m.geom_pos[fg], m.geom_size[fg] = frame_geoms(np, sz[0], first["clr"][w], *first["fdim"][w])
+                    m.geom_rbound[fg] = np.linalg.norm(m.geom_size[fg], axis=-1)
                 d.qpos[:] = qpos[w]
                 mujoco.mj_forward(m, d)
                 r.update_scene(d, cam, opt)
@@ -123,10 +125,11 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--task", choices=("repose", "rotate", "stand", "arm", "insert"), help="default: the checkpoint's task")
     p.add_argument("--tag", default="", help="suffix of the output names")
+    p.add_argument("--env", default="{}", help='env kwargs JSON over the checkpoint\'s, e.g. \'{"ranges": {"side": [0.04, 0.04]}}\'')
     a = p.parse_args()
     ck = ppo.load(a.ckpt)
     adr = ck["adr"] if a.adr is None else a.adr
-    res, first, frames, env = run(ck, adr, a.n, a.seed, record=6 if a.video else 0, task=a.task)
+    res, first, frames, env = run(ck, adr, a.n, a.seed, record=6 if a.video else 0, task=a.task, env_kw=json.loads(a.env))
     print(json.dumps({k: round(float(v), 3) for k, v in res.items()}))
     stem = os.path.splitext(a.ckpt)[0] + f"_adr{adr:g}{a.tag}"
     json.dump({k: float(v) for k, v in res.items()}, open(stem + "_eval.json", "w"), indent=1)

@@ -7,6 +7,7 @@ import os
 
 from robotics.paths import output_path
 from robotics.policies.rl import ppo
+from robotics.policies.rl.arm_insert_env import NOMINAL
 from robotics.policies.rl.repose_eval import make_env
 
 if __name__ == "__main__":
@@ -23,6 +24,7 @@ if __name__ == "__main__":
     p.add_argument("--consecutive", type=int, default=0, help="1: progress + success bonus + new goal on success")
     p.add_argument("--min_ang", type=float, default=0.8, help="min goal rotation (rad); 0: uniform up to ADR max")
     p.add_argument("--g_curriculum", type=int, default=0, help="rotate / stand / insert: 1 = gravity 0 -> g over ADR 0-20")
+    p.add_argument("--fixed_size", type=int, default=0, help="insert: 1 = nominal cuboid / frame only (no size ranges)")
     a = p.parse_args()
     cfg = ppo.Config(steps=a.steps, envs=a.envs, seed=a.seed)
     types = {f.name: f.type for f in dataclasses.fields(ppo.Config)}
@@ -39,7 +41,8 @@ if __name__ == "__main__":
 
     env_kw = {"rotate": dict(g_curriculum=bool(a.g_curriculum)),
               "stand": dict(g_curriculum=bool(a.g_curriculum), student=True), "arm": {},
-              "insert": dict(g_curriculum=bool(a.g_curriculum))}.get(
+              "insert": dict(g_curriculum=bool(a.g_curriculum),
+                             ranges={k: (v, v) for k, v in NOMINAL.items()} if a.fixed_size else None)}.get(
         a.task, dict(gate_goal=bool(a.gate_goal), consecutive=bool(a.consecutive), min_ang=a.min_ang))
     log_fn(f"config {dataclasses.asdict(cfg)} task {a.task} env {env_kw} init {a.init} restore {a.restore}")
     ppo.train(make_env(a.task, a.envs, env_kw), cfg, a.out, restore=a.restore, init=a.init, log_fn=log_fn,
