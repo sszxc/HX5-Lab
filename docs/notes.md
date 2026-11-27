@@ -1040,3 +1040,16 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
 - Runs (`out/rl/insert/chain2.sh`, 1B each): ft_var_s0, scratch_var_s0, ft_var_s1, scratch_var_s1, then ft_fix_s0
   (control: nominal size, same table / penalty). First FT iterations: value loss ~4800 (penalty → bigger critic
   mismatch), success dips (drop 0.3, crash 0.2 at it 20–30 of a smoke run).
+- Size-set evals, L 50 `ins` at 1B (1024 eps; `out/rl/insert/scripts/sweep.sh`; var = training ranges, nom = 50 × 135 /
+  30 / 15 / 2 mm, small = 40 × 100 and large = 60 × 140 with random frames, tight = 2 mm clearance, ood_s = 35 × 90,
+  ood_l = 65 × 150; frame shift median / p90 mm on var):
+
+| policy | var | nom | small | large | tight | ood_s | ood_l | lost (var) | crash (var) | fshift (var) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ft_s0 (round 1, single size, no penalty) | 0.54 | 0.69 | 0.29 | 0.62 | 0.50 | 0.12 | 0.43 | 0.06 | 0.08 | 55 / 139 |
+| scratch_s0 (round 1, single size) | 0.17 | 0.64 | 0.04 | 0.08 | 0.16 | 0.00 | 0.01 | 0.19 | 0.24 | 113 / 300 |
+| ft_var_s0 | **0.64** | 0.66 | 0.54 | 0.67 | 0.64 | 0.36 | 0.54 | 0.04 | 0.04 | 39 / 101 |
+
+- ft_var_s0: ADR 40 / 45 / 50 at 188 / 331 / 425M (ft_s0 79 / 216 / 275M); var `ins` 0.06 / 0.44 / 0.58 / 0.64 at
+  245 / 491 / 737M / 1B. Smallest cuboids hardest; a little below the single-size policy at the nominal size.
+- scratch_var_s0 still at ADR 0 at 69M (success 0.21–0.28, drop 0.3; round-1 scratch left ADR 0 at ~30M).
