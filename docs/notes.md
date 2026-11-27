@@ -1019,3 +1019,24 @@ L 50 `ins` per checkpoint (1024 eps):
 - All post-trained policies forget the intermediate (partial-depth) goals; irrelevant to the task.
 - Prior value here: final level and seed robustness (FT), not sample efficiency. Its pretraining habit (hold the
   object in the air at the goal) is a local optimum for a contact-rich last stage.
+
+### Round 2: random sizes + frame penalty (2026-11-27)
+User (11-27): drop ADEPT; add a frame-disturbance penalty; a general policy over cuboid / frame sizes (no real parts
+yet), the frame varies too; table 0.74 m (measured 11-26).
+- Table 0.72 → 0.74: prior on its own task (1024 eps) ADR 20 0.60, ADR 46 0.37 (0.59 / 0.36 at 0.72); unaffected.
+- Sizes per episode (`RANGES`): cuboid side 40–60 mm (square section), length 100–140 mm (inside the prior's box
+  range: half extents ≤ 70 mm); frame height 20–40 mm, wall 10–20 mm, final clearance 2–4 mm per side (8 mm → final
+  over L 25–50); frame density 800 kg/m³ (nominal 99 g), cuboid 600 (96–302 g). The policy sees the cuboid size (prior
+  obs), not the frame's. `--fixed_size 1` = `NOMINAL` only.
+- Frame penalty per step: 5 × (xy shift from the start − 1 cm)⁺ + 2 × (1 − cos tilt); new metrics `ep_fshift` (eval:
+  `fshift_mm_p50/p90` over episodes that ran to the end) and `ep_nan`.
+- CPU drop test at the size extremes (`out/rl/insert/scripts/drop_test.py`; needs `mjDSBL_MIDPHASE`, the compile-time
+  BVH ignores runtime geom sizes): aligned / 3° yaw drops to the bottom everywhere, on a wall it rests on top; 1 cm off
+  tips over or slides in pushing the frame (2 / 5 cases went NaN on CPU). GPU rollouts (1024 worlds × 300 steps, prior
+  and ft / scratch policies): 0 NaN ends; contacts ≤ 28.6 / world (pool 48), nefc ≤ 255 (320): buffers unchanged.
+- Single-size policies on the new env, L 50 `ins` (1024 eps), nominal / random sizes: ft_s0 0.70 / **0.53**,
+  scratch_s0 0.64 / **0.16** (crash 0.23); prior L 0 success 0.54. The FT policy (prior trained on many sizes)
+  transfers to unseen sizes far better than scratch.
+- Runs (`out/rl/insert/chain2.sh`, 1B each): ft_var_s0, scratch_var_s0, ft_var_s1, scratch_var_s1, then ft_fix_s0
+  (control: nominal size, same table / penalty). First FT iterations: value loss ~4800 (penalty → bigger critic
+  mismatch), success dips (drop 0.3, crash 0.2 at it 20–30 of a smoke run).
