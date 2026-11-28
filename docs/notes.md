@@ -1051,6 +1051,7 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
 | ft_var_s0 | **0.64** | 0.66 | 0.54 | 0.67 | 0.64 | 0.36 | 0.54 | 0.04 | 0.04 | 39 / 101 |
 | scratch_var_s0 | 0.53 | 0.53 | 0.35 | 0.53 | 0.51 | 0.10 | 0.39 | 0.07 | 0.05 | 55 / 132 |
 | ft_var_s1 | 0.63 | 0.65 | 0.45 | 0.66 | 0.59 | 0.27 | 0.54 | 0.05 | 0.06 | 38 / 112 |
+| scratch_var_s1 | 0.56 | 0.61 | 0.33 | 0.56 | 0.51 | 0.13 | 0.40 | 0.08 | 0.06 | 43 / 111 |
 
 - ft_var_s0: ADR 40 / 45 / 50 at 188 / 331 / 425M (ft_s0 79 / 216 / 275M); var `ins` 0.06 / 0.44 / 0.58 / 0.64 at
   245 / 491 / 737M / 1B. Smallest cuboids hardest; a little below the single-size policy at the nominal size.
@@ -1059,3 +1060,8 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
   Below ft_var on every size set, most at the small / out-of-range sizes; pushes the frame more (55 vs 39 mm).
 - ft_var_s1: ADR 40 / 45 / 50 at 212 / 447 / 577M (slower than s0); var `ins` 0.03 / 0.16 / 0.51 / 0.63 at
   245 / 491 / 737M / 1B, training `ins` still rising at the end (0.60 last 100M).
+- scratch_var_s1: ADR 0 until 150M (as s0), ADR 50 at 497M; var `ins` 0.00 / 0.28 / 0.50 / 0.56 at 245 / 491 / 737M / 1B.
+- Round 2 so far (2 seeds, var `ins` at 1B): FT 0.64 / 0.63 vs scratch 0.53 / 0.56. FT is ahead on every size set,
+  most on the small (0.54 / 0.45 vs 0.35 / 0.33) and out-of-range sizes (ood_s 0.36 / 0.27 vs 0.10 / 0.13, ood_l 0.54 /
+  0.54 vs 0.39 / 0.40). Not faster: var `ins` at 491M FT 0.44 / 0.16 vs scratch 0.43 / 0.28; both scratch seeds lose
+  ~150M at ADR 0 (zero gravity), then climb fast. The prior's value here = final level + generalization over sizes.
