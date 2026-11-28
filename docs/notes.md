@@ -1052,6 +1052,7 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
 | scratch_var_s0 | 0.53 | 0.53 | 0.35 | 0.53 | 0.51 | 0.10 | 0.39 | 0.07 | 0.05 | 55 / 132 |
 | ft_var_s1 | 0.63 | 0.65 | 0.45 | 0.66 | 0.59 | 0.27 | 0.54 | 0.05 | 0.06 | 38 / 112 |
 | scratch_var_s1 | 0.56 | 0.61 | 0.33 | 0.56 | 0.51 | 0.13 | 0.40 | 0.08 | 0.06 | 43 / 111 |
+| ft_fix_s0 (control: nominal only, table 0.74, penalty) | 0.62 | **0.72** | 0.29 | **0.71** | 0.57 | 0.14 | 0.57 | 0.04 | 0.03 | 46 / 113 |
 
 - ft_var_s0: ADR 40 / 45 / 50 at 188 / 331 / 425M (ft_s0 79 / 216 / 275M); var `ins` 0.06 / 0.44 / 0.58 / 0.64 at
   245 / 491 / 737M / 1B. Smallest cuboids hardest; a little below the single-size policy at the nominal size.
@@ -1065,3 +1066,16 @@ yet), the frame varies too; table 0.74 m (measured 11-26).
   most on the small (0.54 / 0.45 vs 0.35 / 0.33) and out-of-range sizes (ood_s 0.36 / 0.27 vs 0.10 / 0.13, ood_l 0.54 /
   0.54 vs 0.39 / 0.40). Not faster: var `ins` at 491M FT 0.44 / 0.16 vs scratch 0.43 / 0.28; both scratch seeds lose
   ~150M at ADR 0 (zero gravity), then climb fast. The prior's value here = final level + generalization over sizes.
+- Size sets must give all five ranges: `--env` overrides only the given keys of the checkpoint's own ranges, so a
+  fixed-size checkpoint with `{}` evaluates at the nominal size (sweep.sh now spells out the full ranges; `TAG=_f`).
+- ft_fix_s0 (control): ADR 50 at 319M; training `ins` 0.73 at the end. Nominal 0.72 / large 0.71 (above ft_var's 0.66 /
+  0.67) and random sizes 0.62 (ft_var 0.64 / 0.63): the prior's size knowledge transfers; the specialist loses on small
+  cuboids (0.29 vs 0.54 / 0.45) and ood_s (0.14 vs 0.36 / 0.27).
+
+### Round 2 summary (1B each; L 50 `ins`, 1024 eps)
+- Prior FT vs scratch on random sizes (2 seeds): 0.64 / 0.63 vs 0.53 / 0.56; FT ahead on every size set, most on small
+  and out-of-range sizes; no faster (both ~0.4 at 491M; scratch loses ~150M at ADR 0 = zero gravity, then catches up).
+- Random-size vs nominal-only training (FT): +0.2 on small cuboids, +0.1–0.2 out of range, −0.05 on nominal / large.
+  Even the nominal-only FT policy reaches 0.62 on random sizes (round-1 nominal-only scratch: 0.17).
+- Frame penalty: frame shift median 38–55 mm (round 1: 51–132 mm), frame lost 4–8%, no loss in `ins`.
+- Videos: `ft_var_s0/step_01000M_adr50_vid.mp4`, `ft_fix_s0/step_01000M_adr50_vid.mp4`.
